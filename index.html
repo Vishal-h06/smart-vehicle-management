@@ -1,0 +1,1103 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>FleetPulse — Smart Vehicle Management System</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <script>
+    (function () {
+      try {
+        var savedTheme = localStorage.getItem('fleetpulse_theme') || 'light';
+        document.documentElement.setAttribute('data-theme', savedTheme);
+      } catch (e) {
+        document.documentElement.setAttribute('data-theme', 'light');
+      }
+    })();
+  </script>
+  <link rel="stylesheet" href="css/variables.css" />
+  <link rel="stylesheet" href="css/styles.css" />
+</head>
+<body>
+  <div class="app-shell" id="appShell">
+    <!-- Mobile Sidebar Overlay -->
+    <div class="sidebar-overlay" id="sidebarOverlay"></div>
+
+    <!-- Collapsible Sidebar Navigation -->
+    <aside class="sidebar" id="sidebar" aria-label="Primary Navigation">
+      <div class="sidebar-header">
+        <a href="#dashboard" class="brand" data-nav="dashboard">
+          <div class="brand-logo" aria-hidden="true">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M14 16H9m10 0h3v-3.15a1 1 0 0 0-.84-.99L16 11l-2.7-3.6a1 1 0 0 0-.8-.4H5.24a2 2 0 0 0-1.8 1.1l-.8 1.63A6 6 0 0 0 2 12.42V16h2" />
+              <circle cx="6.5" cy="16.5" r="2.5" />
+              <circle cx="16.5" cy="16.5" r="2.5" />
+            </svg>
+          </div>
+          <div class="brand-text">
+            <span class="brand-name">FleetPulse</span>
+            <span class="brand-tagline">Smart Fleet OS</span>
+          </div>
+        </a>
+        <button class="sidebar-toggle-desktop" id="sidebarCollapseBtn" type="button" title="Collapse sidebar" aria-label="Collapse sidebar">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <polyline points="15 18 9 12 15 6"></polyline>
+          </svg>
+        </button>
+      </div>
+
+      <nav class="sidebar-nav">
+        <div class="nav-section-title">Overview</div>
+        <button class="nav-item active" data-view="dashboard" type="button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="3" y="3" width="7" height="9" rx="1"></rect>
+            <rect x="14" y="3" width="7" height="5" rx="1"></rect>
+            <rect x="14" y="12" width="7" height="9" rx="1"></rect>
+            <rect x="3" y="16" width="7" height="5" rx="1"></rect>
+          </svg>
+          <span class="nav-label">Dashboard</span>
+        </button>
+
+        <div class="nav-section-title">Operations</div>
+        <button class="nav-item" data-view="livemap" type="button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <polygon points="1 6 1 22 8 18 16 22 23 18 23 2 16 6 8 2 1 6"></polygon>
+            <line x1="8" y1="2" x2="8" y2="18"></line>
+            <line x1="16" y1="6" x2="16" y2="22"></line>
+          </svg>
+          <span class="nav-label">Live Fleet Map</span>
+        </button>
+
+        <button class="nav-item" data-view="vehicles" type="button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M19 17h2c.6 0 1-.4 1-1v-3c0-.9-.7-1.7-1.5-1.9C18.7 10.6 16 10 16 10s-1.3-1.4-2.2-2.3c-.5-.4-1.1-.7-1.8-.7H5c-.6 0-1.1.4-1.4.9l-1.4 2.9A3.7 3.7 0 0 0 2 12v4c0 .6.4 1 1 1h2" />
+            <circle cx="7" cy="17" r="2" />
+            <path d="M9 17h6" />
+            <circle cx="17" cy="17" r="2" />
+          </svg>
+          <span class="nav-label">Vehicles</span>
+        </button>
+
+        <button class="nav-item" data-view="drivers" type="button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"></path>
+            <circle cx="9" cy="7" r="4"></circle>
+            <path d="M22 21v-2a4 4 0 0 0-3-3.87"></path>
+            <path d="M16 3.13a4 4 0 0 1 0 7.75"></path>
+          </svg>
+          <span class="nav-label">Drivers</span>
+        </button>
+
+        <button class="nav-item" data-view="maintenance" type="button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"></path>
+          </svg>
+          <span class="nav-label">Maintenance</span>
+          <span class="nav-badge" id="navMaintenanceBadge">0</span>
+        </button>
+
+        <div class="nav-section-title">Intelligence</div>
+        <button class="nav-item" data-view="reports" type="button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <line x1="18" y1="20" x2="18" y2="10"></line>
+            <line x1="12" y1="20" x2="12" y2="4"></line>
+            <line x1="6" y1="20" x2="6" y2="14"></line>
+          </svg>
+          <span class="nav-label">Reports &amp; Analytics</span>
+        </button>
+
+        <div class="nav-section-title">System</div>
+        <button class="nav-item" data-view="settings" type="button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="3"></circle>
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+          </svg>
+          <span class="nav-label">Settings</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div class="sidebar-footer-card">
+          <div class="sidebar-footer-title">
+            <span class="pulse-dot"></span>
+            Telemetry Online
+          </div>
+          <div class="sidebar-footer-sub" id="sidebarFleetHealth">All GPS &amp; OBD units synced</div>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Main Workspace -->
+    <div class="main-wrapper">
+      <!-- Top Header -->
+      <header class="topbar">
+        <div class="topbar-left">
+          <button class="mobile-menu-btn" id="mobileMenuBtn" type="button" aria-label="Open navigation">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <line x1="3" y1="12" x2="21" y2="12"></line>
+              <line x1="3" y1="6" x2="21" y2="6"></line>
+              <line x1="3" y1="18" x2="21" y2="18"></line>
+            </svg>
+          </button>
+          <div class="page-heading">
+            <h1 class="page-title" id="topbarTitle">Dashboard</h1>
+            <span class="page-subtitle" id="topbarSubtitle">Real-time fleet overview &amp; telemetry</span>
+          </div>
+        </div>
+
+        <!-- Global Search -->
+        <div class="global-search-wrap" id="globalSearchWrap">
+          <div class="global-search-input-box">
+            <span class="global-search-icon">
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="11" cy="11" r="8"></circle>
+                <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+              </svg>
+            </span>
+            <input
+              type="text"
+              class="global-search-input"
+              id="globalSearchInput"
+              placeholder="Search vehicles, plates, drivers, services..."
+              autocomplete="off"
+              aria-label="Global search"
+            />
+            <span class="search-kbd">Ctrl K</span>
+          </div>
+          <div class="global-search-results" id="globalSearchResults"></div>
+        </div>
+
+        <!-- Topbar Actions -->
+        <div class="topbar-actions">
+          <button class="icon-btn" id="quickSoundBtn" type="button" title="Toggle Sound Effects" aria-label="Toggle Sound Effects">
+            <svg id="quickSoundIcon" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+              <path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path>
+              <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+            </svg>
+          </button>
+
+          <button class="icon-btn" id="quickThemeBtn" type="button" title="Toggle Dark Mode" aria-label="Toggle Dark Mode">
+            <svg id="quickThemeIcon" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>
+            </svg>
+          </button>
+
+          <!-- Notifications Dropdown -->
+          <div class="dropdown-container" id="notifDropdownWrap">
+            <button class="icon-btn" id="notifToggleBtn" type="button" title="Notifications" aria-label="Notifications">
+              <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"></path>
+                <path d="M13.73 21a2 2 0 0 1-3.46 0"></path>
+              </svg>
+              <span class="notif-dot" id="notifCountBadge">0</span>
+            </button>
+            <div class="dropdown-panel" id="notifDropdown">
+              <div class="dropdown-header">
+                <span class="dropdown-title">Alerts &amp; Notifications</span>
+                <button class="btn-ghost btn-sm" id="markAllReadBtn" type="button">Mark all read</button>
+              </div>
+              <div class="dropdown-body" id="notifList"></div>
+            </div>
+          </div>
+
+          <!-- User Profile Dropdown -->
+          <div class="dropdown-container" id="profileDropdownWrap">
+            <button class="profile-btn" id="profileToggleBtn" type="button" aria-label="User profile menu">
+              <div class="avatar" id="headerUserAvatar">RD</div>
+              <div class="profile-info">
+                <div class="profile-name" id="headerUserName">Rohan Deshmukh</div>
+                <div class="profile-role" id="headerUserRole">Fleet Operations Lead</div>
+              </div>
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <polyline points="6 9 12 15 18 9"></polyline>
+              </svg>
+            </button>
+            <div class="dropdown-panel profile-menu" id="profileDropdown">
+              <div class="dropdown-header">
+                <div>
+                  <div class="dropdown-title" id="dropdownUserName">Rohan Deshmukh</div>
+                  <div class="cell-sub" id="dropdownUserEmail">rohan.deshmukh@fleetpulse.in</div>
+                </div>
+              </div>
+              <button class="profile-menu-item" id="openProfileModalBtn" type="button">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path><circle cx="12" cy="7" r="4"></circle></svg>
+                Edit Profile
+              </button>
+              <button class="profile-menu-item" id="profileGoSettingsBtn" type="button">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg>
+                Appearance &amp; Settings
+              </button>
+            </div>
+          </div>
+        </div>
+      </header>
+
+      <!-- Main Dynamic Views Container -->
+      <main class="content-area">
+        <!-- ================================================================
+             1. DASHBOARD VIEW
+             ================================================================ -->
+        <section class="page-view active" id="view-dashboard">
+          <div class="dashboard-banner">
+            <div class="banner-text">
+              <h2 id="welcomeHeading">Fleet Command Center</h2>
+              <p>Monitor live vehicle readiness, active routes, fuel telemetry, and upcoming maintenance schedules in one unified workspace.</p>
+            </div>
+            <div class="banner-actions">
+              <button class="btn btn-banner-light" id="dashAddVehicleBtn" type="button">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
+                Add Vehicle
+              </button>
+              <button class="btn btn-banner-glass" id="dashScheduleMaintBtn" type="button">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect><line x1="16" y1="2" x2="16" y2="6"></line><line x1="8" y1="2" x2="8" y2="6"></line><line x1="3" y1="10" x2="21" y2="10"></line></svg>
+                Schedule Service
+              </button>
+            </div>
+          </div>
+
+          <!-- KPI Stats -->
+          <div class="kpi-grid" id="dashboardKpis"></div>
+
+          <!-- Chart & Activity Row -->
+          <div class="dashboard-grid">
+            <div class="card">
+              <div class="card-header">
+                <div>
+                  <h3 class="card-title">Fleet Mileage &amp; Efficiency Trend</h3>
+                  <span class="card-subtitle">Weekly distance covered across active units</span>
+                </div>
+                <button class="btn btn-secondary btn-sm" data-goto="reports" type="button">View Analytics</button>
+              </div>
+              <div class="card-body">
+                <div class="chart-box">
+                  <canvas id="dashUsageChart"></canvas>
+                </div>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card-header">
+                <div>
+                  <h3 class="card-title">Recent Vehicle Activity</h3>
+                  <span class="card-subtitle">Live operational events &amp; updates</span>
+                </div>
+              </div>
+              <div class="card-body">
+                <div class="activity-list" id="dashActivityList"></div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Trips & Maintenance Alerts Row -->
+          <div class="dashboard-bottom-grid">
+            <div class="card">
+              <div class="card-header">
+                <div>
+                  <h3 class="card-title">Recent Trips</h3>
+                  <span class="card-subtitle">Completed and in-progress dispatches</span>
+                </div>
+                <button class="btn btn-secondary btn-sm" id="logTripQuickBtn" type="button">+ Log Trip</button>
+              </div>
+              <div class="table-wrap">
+                <table class="data-table">
+                  <thead>
+                    <tr>
+                      <th>Vehicle</th>
+                      <th>Driver</th>
+                      <th>Route</th>
+                      <th>Distance</th>
+                      <th>Status</th>
+                    </tr>
+                  </thead>
+                  <tbody id="dashTripsBody"></tbody>
+                </table>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card-header">
+                <div>
+                  <h3 class="card-title">Maintenance Status &amp; Alerts</h3>
+                  <span class="card-subtitle">Vehicles requiring attention</span>
+                </div>
+                <button class="btn btn-secondary btn-sm" data-goto="maintenance" type="button">Manage All</button>
+              </div>
+              <div class="card-body">
+                <div class="alert-list" id="dashMaintAlerts"></div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ================================================================
+             1B. LIVE FLEET MAP & ROUTE TRACKER VIEW
+             ================================================================ -->
+        <section class="page-view" id="view-livemap">
+          <div class="view-header">
+            <div class="view-header-title">
+              <h2>Live Fleet Map &amp; Route Tracker</h2>
+              <p>Track active units across Indian highway corridors, inspect live telemetry, and monitor ETAs.</p>
+            </div>
+            <div class="view-header-actions">
+              <select class="select filter-select" id="liveMapStatusFilter" aria-label="Filter map vehicles">
+                <option value="all">All Vehicles</option>
+                <option value="Active">Active Only</option>
+                <option value="Idle">Idle Only</option>
+                <option value="Maintenance">Under Maintenance</option>
+              </select>
+              <button class="btn btn-secondary" id="toggleSimBtn" type="button">Pause Live Feed</button>
+            </div>
+          </div>
+
+          <div class="livemap-layout">
+            <div class="card map-card">
+              <div class="map-stage" id="liveMapStage">
+                <div class="map-status-chip">
+                  <span class="pulse-dot"></span>
+                  <span id="liveMapChipText">Live GPS Telemetry • Updating</span>
+                </div>
+                <div class="map-layers-bar" id="mapLayersBar">
+                  <button class="map-layer-pill active" data-layer="regions" type="button">States</button>
+                  <button class="map-layer-pill active" data-layer="highways" type="button">NH Corridors</button>
+                  <button class="map-layer-pill active" data-layer="hubs" type="button">Hubs &amp; Ports</button>
+                  <button class="map-layer-pill active" data-layer="routes" type="button">Active Routes</button>
+                </div>
+                <div class="map-controls">
+                  <button class="map-ctrl-btn" id="mapZoomInBtn" type="button" title="Zoom in" aria-label="Zoom in">+</button>
+                  <button class="map-ctrl-btn" id="mapZoomOutBtn" type="button" title="Zoom out" aria-label="Zoom out">&minus;</button>
+                  <button class="map-ctrl-btn" id="mapResetBtn" type="button" title="Reset view" aria-label="Reset map view">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="1 4 1 10 7 10"></polyline><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"></path></svg>
+                  </button>
+                </div>
+                <svg class="map-svg" id="liveMapSvg" viewBox="0 0 740 780" preserveAspectRatio="xMidYMid meet"></svg>
+                <div class="map-legend">
+                  <span class="legend-item"><span class="legend-dot active"></span> Active Route</span>
+                  <span class="legend-item"><span class="legend-dot idle"></span> Idle / Depot</span>
+                  <span class="legend-item"><span class="legend-dot maintenance"></span> Maintenance</span>
+                  <span class="legend-item"><span class="legend-dot" style="background:var(--map-port)"></span> Port / Hub</span>
+                  <span class="legend-item"><span class="legend-dot" style="background:var(--map-ev)"></span> EV Bay</span>
+                </div>
+                <div class="map-zoom-badge" id="mapZoomLabel">Zoom 100%</div>
+              </div>
+              <div class="map-metrics-strip" id="mapMetricsStrip"></div>
+            </div>
+
+            <div class="livemap-sidebar">
+              <div class="card">
+                <div class="card-header">
+                  <div>
+                    <h3 class="card-title">Selected Unit Telemetry</h3>
+                    <span class="card-subtitle">Click any vehicle pin or list item</span>
+                  </div>
+                </div>
+                <div class="card-body" id="liveTelemetryCard"></div>
+              </div>
+
+              <div class="card">
+                <div class="card-header">
+                  <div>
+                    <h3 class="card-title">Tracked Fleet Units</h3>
+                    <span class="card-subtitle">Click to center on corridor</span>
+                  </div>
+                </div>
+                <div class="tracker-list" id="liveTrackerList"></div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ================================================================
+             2. VEHICLE MANAGEMENT VIEW
+             ================================================================ -->
+        <section class="page-view" id="view-vehicles">
+          <div class="view-header">
+            <div class="view-header-title">
+              <h2>Vehicle Management</h2>
+              <p>Register fleet assets, monitor mileage and fuel telemetry, and manage operational status.</p>
+            </div>
+            <div class="view-header-actions">
+              <button class="btn btn-primary" id="openAddVehicleBtn" type="button">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
+                Add Vehicle
+              </button>
+            </div>
+          </div>
+
+          <div class="filter-bar">
+            <div class="filter-search">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
+              <input type="text" class="input" id="vehicleSearchInput" placeholder="Search by vehicle name, model, or registration..." />
+            </div>
+            <select class="select filter-select" id="vehicleStatusFilter" aria-label="Filter by status">
+              <option value="all">All Statuses</option>
+              <option value="Active">Active</option>
+              <option value="Idle">Idle</option>
+              <option value="Maintenance">Under Maintenance</option>
+            </select>
+            <select class="select filter-select" id="vehicleFuelFilter" aria-label="Filter by fuel type">
+              <option value="all">All Fuel Types</option>
+              <option value="Diesel">Diesel</option>
+              <option value="Petrol">Petrol</option>
+              <option value="Electric">Electric</option>
+              <option value="Hybrid">Hybrid</option>
+            </select>
+            <button class="btn btn-secondary" id="resetVehicleFiltersBtn" type="button">Reset</button>
+          </div>
+
+          <div class="card">
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Vehicle &amp; Model</th>
+                    <th>Registration</th>
+                    <th>Fuel Type</th>
+                    <th>Status</th>
+                    <th>Mileage</th>
+                    <th>Fuel Level</th>
+                    <th>Assigned Driver</th>
+                    <th>Actions</th>
+                  </tr>
+                </thead>
+                <tbody id="vehiclesTableBody"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- ================================================================
+             3. DRIVER MANAGEMENT VIEW
+             ================================================================ -->
+        <section class="page-view" id="view-drivers">
+          <div class="view-header">
+            <div class="view-header-title">
+              <h2>Driver Management</h2>
+              <p>Onboard drivers, assign fleet vehicles, monitor availability, and track activity.</p>
+            </div>
+            <div class="view-header-actions">
+              <button class="btn btn-primary" id="openAddDriverBtn" type="button">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
+                Add Driver
+              </button>
+            </div>
+          </div>
+
+          <div class="filter-bar">
+            <div class="filter-search">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
+              <input type="text" class="input" id="driverSearchInput" placeholder="Search drivers by name, license, or phone..." />
+            </div>
+            <select class="select filter-select" id="driverAvailabilityFilter" aria-label="Filter by availability">
+              <option value="all">All Availability</option>
+              <option value="Available">Available</option>
+              <option value="On Trip">On Trip</option>
+              <option value="Off Duty">Off Duty</option>
+            </select>
+          </div>
+
+          <div class="drivers-grid" id="driversGrid"></div>
+
+          <div class="card" style="margin-top: 24px;">
+            <div class="card-header">
+              <div>
+                <h3 class="card-title">Recent Driver Activity</h3>
+                <span class="card-subtitle">Check-ins, vehicle assignments, and completed dispatches</span>
+              </div>
+            </div>
+            <div class="card-body">
+              <div class="activity-list" id="driverActivityFeed"></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ================================================================
+             4. MAINTENANCE MANAGEMENT VIEW
+             ================================================================ -->
+        <section class="page-view" id="view-maintenance">
+          <div class="view-header">
+            <div class="view-header-title">
+              <h2>Maintenance Management</h2>
+              <p>Schedule servicing, monitor automated reminders, and maintain complete service logs.</p>
+            </div>
+            <div class="view-header-actions">
+              <button class="btn btn-primary" id="openScheduleMaintBtn" type="button">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
+                Schedule Service
+              </button>
+            </div>
+          </div>
+
+          <!-- Automated Maintenance Reminders -->
+          <div class="card" style="margin-bottom: 20px;">
+            <div class="card-header">
+              <div>
+                <h3 class="card-title">Automated Maintenance Reminders</h3>
+                <span class="card-subtitle">Generated from upcoming due dates, overdue tasks, and fuel/mileage thresholds</span>
+              </div>
+            </div>
+            <div class="card-body">
+              <div class="alert-list" id="maintenanceRemindersList"></div>
+            </div>
+          </div>
+
+          <div class="filter-bar">
+            <div class="tab-pills" id="maintTabPills">
+              <button class="tab-pill active" data-tab="all" type="button">All Records</button>
+              <button class="tab-pill" data-tab="upcoming" type="button">Upcoming &amp; In Progress</button>
+              <button class="tab-pill" data-tab="completed" type="button">Service History</button>
+            </div>
+            <div class="filter-search">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
+              <input type="text" class="input" id="maintSearchInput" placeholder="Search by vehicle, service type, or provider..." />
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Vehicle</th>
+                    <th>Service Type</th>
+                    <th>Scheduled Date</th>
+                    <th>Service Provider</th>
+                    <th>Est. Cost</th>
+                    <th>Status</th>
+                    <th>Actions</th>
+                  </tr>
+                </thead>
+                <tbody id="maintenanceTableBody"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- ================================================================
+             5. REPORTS & ANALYTICS VIEW
+             ================================================================ -->
+        <section class="page-view" id="view-reports">
+          <div class="view-header">
+            <div class="view-header-title">
+              <h2>Reports &amp; Analytics</h2>
+              <p>Analyze vehicle utilization, fuel consumption trends, maintenance expenses, and fleet efficiency.</p>
+            </div>
+            <div class="view-header-actions">
+              <select class="select filter-select" id="reportRangeSelect" aria-label="Report time range">
+                <option value="6m">Last 6 Months</option>
+                <option value="3m">Last 3 Months</option>
+                <option value="1m">This Month</option>
+              </select>
+              <button class="btn btn-secondary" id="exportReportCsvBtn" type="button">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
+                Export CSV
+              </button>
+            </div>
+          </div>
+
+          <div class="kpi-grid" id="reportKpis"></div>
+
+          <div class="reports-grid">
+            <div class="card">
+              <div class="card-header">
+                <div>
+                  <h3 class="card-title">Vehicle Usage Report</h3>
+                  <span class="card-subtitle">Distance traveled per vehicle</span>
+                </div>
+              </div>
+              <div class="card-body">
+                <div class="chart-box">
+                  <canvas id="reportUsageChart"></canvas>
+                </div>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card-header">
+                <div>
+                  <h3 class="card-title">Fuel Consumption Report</h3>
+                  <span class="card-subtitle">Monthly fuel volume &amp; energy usage</span>
+                </div>
+              </div>
+              <div class="card-body">
+                <div class="chart-box">
+                  <canvas id="reportFuelChart"></canvas>
+                </div>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card-header">
+                <div>
+                  <h3 class="card-title">Maintenance Expenses</h3>
+                  <span class="card-subtitle">Spend distribution by service category</span>
+                </div>
+              </div>
+              <div class="card-body">
+                <div class="chart-box">
+                  <canvas id="reportExpenseChart"></canvas>
+                </div>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card-header">
+                <div>
+                  <h3 class="card-title">Fleet Performance Analytics</h3>
+                  <span class="card-subtitle">Efficiency &amp; on-time dispatch score (%)</span>
+                </div>
+              </div>
+              <div class="card-body">
+                <div class="chart-box">
+                  <canvas id="reportPerformanceChart"></canvas>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ================================================================
+             6. SETTINGS VIEW (APPEARANCE & DARK MODE)
+             ================================================================ -->
+        <section class="page-view" id="view-settings">
+          <div class="view-header">
+            <div class="view-header-title">
+              <h2>Settings</h2>
+              <p>Customize interface appearance, Dark Mode, fleet alert thresholds, and account preferences.</p>
+            </div>
+          </div>
+
+          <div class="settings-grid">
+            <!-- Appearance & Dark Mode Card -->
+            <div class="card">
+              <div class="card-header">
+                <div>
+                  <h3 class="card-title">Appearance</h3>
+                  <span class="card-subtitle">Switch between Light and Dark themes across the entire platform</span>
+                </div>
+              </div>
+              <div class="card-body">
+                <div class="setting-row">
+                  <div class="setting-info">
+                    <h4>Dark Mode</h4>
+                    <p>Use dark slate surfaces with high-contrast text for low-light environments.</p>
+                  </div>
+                  <label class="switch" aria-label="Toggle Dark Mode">
+                    <input type="checkbox" id="darkModeToggle" />
+                    <span class="slider"></span>
+                  </label>
+                </div>
+
+                <div class="setting-row">
+                  <div class="setting-info">
+                    <h4>UI &amp; Telemetry Sounds</h4>
+                    <p>Play subtle audio chimes for alerts, saves, GPS pings, and navigation.</p>
+                  </div>
+                  <label class="switch" aria-label="Toggle Sound Effects">
+                    <input type="checkbox" id="soundEffectsToggle" checked />
+                    <span class="slider"></span>
+                  </label>
+                </div>
+
+                <div style="margin-top: 16px;">
+                  <div class="form-label">Theme Preview</div>
+                  <div class="theme-cards">
+                    <button type="button" class="theme-choice" id="themeChoiceLight" data-theme-select="light">
+                      <div class="theme-preview-box light">
+                        <div class="preview-bar"></div>
+                        <div class="preview-lines">
+                          <div class="preview-line"></div>
+                          <div class="preview-line"></div>
+                        </div>
+                      </div>
+                      <div class="theme-choice-label">
+                        <span>Light Mode (Default)</span>
+                        <span class="badge badge-info" id="lightActiveTag">Active</span>
+                      </div>
+                    </button>
+
+                    <button type="button" class="theme-choice" id="themeChoiceDark" data-theme-select="dark">
+                      <div class="theme-preview-box dark">
+                        <div class="preview-bar"></div>
+                        <div class="preview-lines">
+                          <div class="preview-line"></div>
+                          <div class="preview-line"></div>
+                        </div>
+                      </div>
+                      <div class="theme-choice-label">
+                        <span>Dark Mode</span>
+                        <span class="badge badge-info" id="darkActiveTag" style="display: none;">Active</span>
+                      </div>
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Fleet Preferences & Data Card -->
+            <div class="card">
+              <div class="card-header">
+                <div>
+                  <h3 class="card-title">Fleet Preferences &amp; Alerts</h3>
+                  <span class="card-subtitle">Configure thresholds and workspace behavior</span>
+                </div>
+              </div>
+              <div class="card-body">
+                <form id="preferencesForm">
+                  <div class="form-grid">
+                    <div class="form-group">
+                      <label class="form-label" for="prefDistanceUnit">Distance Unit</label>
+                      <select class="select" id="prefDistanceUnit">
+                        <option value="km">Kilometers (km)</option>
+                        <option value="mi">Miles (mi)</option>
+                      </select>
+                    </div>
+                    <div class="form-group">
+                      <label class="form-label" for="prefCurrency">Currency</label>
+                      <select class="select" id="prefCurrency">
+                        <option value="₹">INR (₹)</option>
+                        <option value="$">USD ($)</option>
+                        <option value="€">EUR (€)</option>
+                        <option value="£">GBP (£)</option>
+                      </select>
+                    </div>
+                    <div class="form-group">
+                      <label class="form-label" for="prefLowFuel">Low Fuel Alert (%)</label>
+                      <input type="number" class="input" id="prefLowFuel" min="5" max="50" value="20" />
+                    </div>
+                    <div class="form-group">
+                      <label class="form-label" for="prefReminderDays">Service Lead Window (days)</label>
+                      <input type="number" class="input" id="prefReminderDays" min="1" max="60" value="14" />
+                    </div>
+                  </div>
+                  <div style="margin-top: 18px; display: flex; gap: 10px; justify-content: space-between; flex-wrap: wrap;">
+                    <button type="button" class="btn btn-secondary" id="resetDemoDataBtn">Reset Demo Data</button>
+                    <button type="submit" class="btn btn-primary">Save Preferences</button>
+                  </div>
+                </form>
+              </div>
+            </div>
+          </div>
+        </section>
+      </main>
+    </div>
+  </div>
+
+  <!-- ======================================================================
+       MODALS & CONFIRMATION DIALOGS
+       ====================================================================== -->
+
+  <!-- Add / Edit Vehicle Modal -->
+  <div class="modal-backdrop" id="vehicleModalBackdrop" role="dialog" aria-modal="true" aria-labelledby="vehicleModalTitle">
+    <div class="modal">
+      <div class="modal-header">
+        <h3 class="modal-title" id="vehicleModalTitle">Add New Vehicle</h3>
+        <button class="modal-close" data-close-modal="vehicleModalBackdrop" type="button" aria-label="Close">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+        </button>
+      </div>
+      <form id="vehicleForm">
+        <div class="modal-body">
+          <input type="hidden" id="vehicleEditId" />
+          <div class="form-grid">
+            <div class="form-group">
+              <label class="form-label" for="vehName">Vehicle Name *</label>
+              <input type="text" class="input" id="vehName" placeholder="e.g. Tata Ace Gold 01" required />
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="vehModel">Make &amp; Model *</label>
+              <input type="text" class="input" id="vehModel" placeholder="e.g. Tata Ace Gold Diesel" required />
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="vehReg">Registration Number *</label>
+              <input type="text" class="input" id="vehReg" placeholder="e.g. MH-12-TR-4092" required />
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="vehFuelType">Fuel Type *</label>
+              <select class="select" id="vehFuelType" required>
+                <option value="Diesel">Diesel</option>
+                <option value="Petrol">Petrol</option>
+                <option value="Electric">Electric</option>
+                <option value="Hybrid">Hybrid</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="vehStatus">Status *</label>
+              <select class="select" id="vehStatus" required>
+                <option value="Active">Active</option>
+                <option value="Idle">Idle</option>
+                <option value="Maintenance">Maintenance</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="vehMileage">Current Mileage *</label>
+              <input type="number" class="input" id="vehMileage" min="0" placeholder="e.g. 42500" required />
+            </div>
+            <div class="form-group full">
+              <label class="form-label" for="vehFuelLevel">Fuel / Battery Level (<span id="vehFuelLevelLabel">80</span>%)</label>
+              <input type="range" id="vehFuelLevel" min="0" max="100" value="80" style="width: 100%; accent-color: var(--primary);" />
+            </div>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" data-close-modal="vehicleModalBackdrop">Cancel</button>
+          <button type="submit" class="btn btn-primary" id="vehicleSubmitBtn">Save Vehicle</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Add / Edit Driver Modal -->
+  <div class="modal-backdrop" id="driverModalBackdrop" role="dialog" aria-modal="true" aria-labelledby="driverModalTitle">
+    <div class="modal">
+      <div class="modal-header">
+        <h3 class="modal-title" id="driverModalTitle">Add Driver</h3>
+        <button class="modal-close" data-close-modal="driverModalBackdrop" type="button" aria-label="Close">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+        </button>
+      </div>
+      <form id="driverForm">
+        <div class="modal-body">
+          <input type="hidden" id="driverEditId" />
+          <div class="form-grid">
+            <div class="form-group">
+              <label class="form-label" for="drvName">Full Name *</label>
+              <input type="text" class="input" id="drvName" placeholder="e.g. Rajesh Kulkarni" required />
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="drvPhone">Phone Number *</label>
+              <input type="tel" class="input" id="drvPhone" placeholder="e.g. +91 98220 45128" required />
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="drvLicense">License Number *</label>
+              <input type="text" class="input" id="drvLicense" placeholder="e.g. MH12 20180041920" required />
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="drvAvailability">Availability *</label>
+              <select class="select" id="drvAvailability" required>
+                <option value="Available">Available</option>
+                <option value="On Trip">On Trip</option>
+                <option value="Off Duty">Off Duty</option>
+              </select>
+            </div>
+            <div class="form-group full">
+              <label class="form-label" for="drvVehicle">Assigned Vehicle</label>
+              <select class="select" id="drvVehicle">
+                <option value="">Unassigned</option>
+              </select>
+            </div>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" data-close-modal="driverModalBackdrop">Cancel</button>
+          <button type="submit" class="btn btn-primary">Save Driver</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Assign Vehicle Modal -->
+  <div class="modal-backdrop" id="assignModalBackdrop" role="dialog" aria-modal="true" aria-labelledby="assignModalTitle">
+    <div class="modal modal-sm">
+      <div class="modal-header">
+        <h3 class="modal-title" id="assignModalTitle">Assign Vehicle to Driver</h3>
+        <button class="modal-close" data-close-modal="assignModalBackdrop" type="button" aria-label="Close">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+        </button>
+      </div>
+      <form id="assignForm">
+        <div class="modal-body">
+          <input type="hidden" id="assignDriverId" />
+          <p style="font-size: 0.88rem; color: var(--text-secondary); margin-bottom: 14px;">
+            Select a vehicle for <strong id="assignDriverName"></strong>:
+          </p>
+          <div class="form-group">
+            <label class="form-label" for="assignVehicleSelect">Fleet Vehicle</label>
+            <select class="select" id="assignVehicleSelect"></select>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" data-close-modal="assignModalBackdrop">Cancel</button>
+          <button type="submit" class="btn btn-primary">Confirm Assignment</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Schedule / Edit Maintenance Modal -->
+  <div class="modal-backdrop" id="maintModalBackdrop" role="dialog" aria-modal="true" aria-labelledby="maintModalTitle">
+    <div class="modal">
+      <div class="modal-header">
+        <h3 class="modal-title" id="maintModalTitle">Schedule Vehicle Servicing</h3>
+        <button class="modal-close" data-close-modal="maintModalBackdrop" type="button" aria-label="Close">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+        </button>
+      </div>
+      <form id="maintForm">
+        <div class="modal-body">
+          <input type="hidden" id="maintEditId" />
+          <div class="form-grid">
+            <div class="form-group full">
+              <label class="form-label" for="maintVehicleId">Select Vehicle *</label>
+              <select class="select" id="maintVehicleId" required></select>
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="maintServiceType">Service Type *</label>
+              <select class="select" id="maintServiceType" required>
+                <option value="Oil & Filter Change">Oil &amp; Filter Change</option>
+                <option value="Brake Inspection">Brake Inspection</option>
+                <option value="Tire Rotation & Alignment">Tire Rotation &amp; Alignment</option>
+                <option value="Battery & EV Diagnostics">Battery &amp; EV Diagnostics</option>
+                <option value="Engine Tune-Up">Engine Tune-Up</option>
+                <option value="Annual Safety Inspection">Annual Safety Inspection</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="maintDate">Scheduled Date *</label>
+              <input type="date" class="input" id="maintDate" required />
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="maintProvider">Service Center *</label>
+              <input type="text" class="input" id="maintProvider" placeholder="e.g. Sahyadri Auto Care, Pune" required />
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="maintCost">Estimated Cost *</label>
+              <input type="number" class="input" id="maintCost" min="0" step="1" placeholder="e.g. 4500" required />
+            </div>
+            <div class="form-group full">
+              <label class="form-label" for="maintStatus">Status</label>
+              <select class="select" id="maintStatus">
+                <option value="Scheduled">Scheduled</option>
+                <option value="In Progress">In Progress</option>
+                <option value="Completed">Completed</option>
+              </select>
+            </div>
+            <div class="form-group full">
+              <label class="form-label" for="maintNotes">Notes</label>
+              <textarea class="textarea" id="maintNotes" rows="2" placeholder="Optional technician notes or inspection checklist..."></textarea>
+            </div>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" data-close-modal="maintModalBackdrop">Cancel</button>
+          <button type="submit" class="btn btn-primary">Save Service</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Log Quick Trip Modal -->
+  <div class="modal-backdrop" id="tripModalBackdrop" role="dialog" aria-modal="true" aria-labelledby="tripModalTitle">
+    <div class="modal">
+      <div class="modal-header">
+        <h3 class="modal-title" id="tripModalTitle">Log New Trip</h3>
+        <button class="modal-close" data-close-modal="tripModalBackdrop" type="button" aria-label="Close">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+        </button>
+      </div>
+      <form id="tripForm">
+        <div class="modal-body">
+          <div class="form-grid">
+            <div class="form-group">
+              <label class="form-label" for="tripVehicleId">Vehicle *</label>
+              <select class="select" id="tripVehicleId" required></select>
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="tripDriverId">Driver *</label>
+              <select class="select" id="tripDriverId" required></select>
+            </div>
+            <div class="form-group full">
+              <label class="form-label" for="tripRoute">Route *</label>
+              <input type="text" class="input" id="tripRoute" placeholder="e.g. Pune Chakan Hub → Mumbai JNPT" required />
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="tripDistance">Distance *</label>
+              <input type="number" class="input" id="tripDistance" min="1" placeholder="e.g. 145" required />
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="tripStatus">Status</label>
+              <select class="select" id="tripStatus">
+                <option value="In Progress">In Progress</option>
+                <option value="Completed">Completed</option>
+              </select>
+            </div>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" data-close-modal="tripModalBackdrop">Cancel</button>
+          <button type="submit" class="btn btn-primary">Record Trip</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- User Profile Modal -->
+  <div class="modal-backdrop" id="profileModalBackdrop" role="dialog" aria-modal="true" aria-labelledby="profileModalTitle">
+    <div class="modal modal-sm">
+      <div class="modal-header">
+        <h3 class="modal-title" id="profileModalTitle">User Profile</h3>
+        <button class="modal-close" data-close-modal="profileModalBackdrop" type="button" aria-label="Close">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+        </button>
+      </div>
+      <form id="profileForm">
+        <div class="modal-body">
+          <div class="form-grid">
+            <div class="form-group full">
+              <label class="form-label" for="profName">Full Name</label>
+              <input type="text" class="input" id="profName" required />
+            </div>
+            <div class="form-group full">
+              <label class="form-label" for="profRole">Role / Title</label>
+              <input type="text" class="input" id="profRole" required />
+            </div>
+            <div class="form-group full">
+              <label class="form-label" for="profEmail">Email Address</label>
+              <input type="email" class="input" id="profEmail" required />
+            </div>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" data-close-modal="profileModalBackdrop">Cancel</button>
+          <button type="submit" class="btn btn-primary">Update Profile</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Confirmation Dialog Modal -->
+  <div class="modal-backdrop" id="confirmModalBackdrop" role="alertdialog" aria-modal="true" aria-labelledby="confirmTitle">
+    <div class="modal modal-sm">
+      <div class="modal-body" style="padding-top: 24px;">
+        <div class="confirm-icon-wrap">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"></path>
+            <line x1="12" y1="9" x2="12" y2="13"></line>
+            <line x1="12" y1="17" x2="12.01" y2="17"></line>
+          </svg>
+        </div>
+        <h3 class="modal-title" id="confirmTitle" style="margin-bottom: 6px;">Confirm Deletion</h3>
+        <p id="confirmMessage" style="font-size: 0.88rem; color: var(--text-secondary);">Are you sure you want to delete this item? This action cannot be undone.</p>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary" id="confirmCancelBtn">Cancel</button>
+        <button type="button" class="btn btn-danger" id="confirmProceedBtn">Delete</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Chart Hover Tooltip, Map Hover Card & Toast Container -->
+  <div class="chart-tooltip" id="chartTooltip"></div>
+  <div class="map-hover-card" id="mapHoverCard"></div>
+  <div class="toast-container" id="toastContainer"></div>
+
+  <script src="js/sound.js"></script>
+  <script src="js/store.js"></script>
+  <script src="js/ui.js"></script>
+  <script src="js/charts.js"></script>
+  <script src="js/livemap.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>
