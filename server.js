@@ -1043,10 +1043,15 @@ const server = http.createServer(async (req, res) => {
     const ext = path.extname(filePath).toLowerCase();
     const contentType = MIME_TYPES[ext] || 'application/octet-stream';
     const content = req.method === 'HEAD' ? null : await fs.readFile(filePath);
+    const isCodeAsset = ext === '.html' || ext === '.js' || ext === '.css';
 
     res.writeHead(200, {
       'Content-Type': contentType,
       'Content-Length': stat.size,
+      'Cross-Origin-Opener-Policy': 'same-origin-allow-popups',
+      'Referrer-Policy': 'strict-origin-when-cross-origin',
+      'X-Content-Type-Options': 'nosniff',
+      ...(isCodeAsset ? { 'Cache-Control': 'no-cache, must-revalidate' } : {})
     });
     res.end(content);
   } catch (err) {

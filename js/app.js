@@ -37,6 +37,11 @@
     bindTopbarDropdowns();
     bindModalsAndForms();
     bindSettings();
+    if (Auth?.onAuthChange) {
+      Auth.onAuthChange(() => {
+        syncAuthState();
+      });
+    }
     if (Auth?.init) {
       const initResult = await Auth.init();
       syncAuthState();
@@ -77,11 +82,12 @@
       } else if (!VIEW_META[activeView]) {
         activeView = 'dashboard';
       }
-      navigateTo(activeView, false);
+      navigateTo(activeView, true);
       renderAll();
       if (activeView === 'livemap') {
         window.FleetLiveMap?.startSimulation();
       }
+      console.log('[Auth] Dashboard navigation completed:', { activeView, user: session.email });
     } else {
       document.documentElement.setAttribute('data-auth', 'guest');
       window.FleetLiveMap?.stopSimulation();
@@ -230,17 +236,30 @@
         const alertBoxId = id === 'signupGoogleBtn' ? 'signupErrorBox' : 'loginErrorBox';
         const remember = Boolean(document.getElementById('loginRemember')?.checked ?? true);
 
+        console.log('[Auth] Google login button clicked.', { trigger: id, remember });
         clearAuthFeedback();
         setButtonBusy(btn, true);
-        const res = await Auth.loginWithGoogle({ remember });
-        setButtonBusy(btn, false);
+        let res;
+        try {
+          res = await Auth.loginWithGoogle({ remember });
+        } catch (err) {
+          res = {
+            ok: false,
+            error: err?.code ? `${err.message || 'Google Sign-In failed.'} [${err.code}]` : err?.message || 'Google Sign-In failed.'
+          };
+        } finally {
+          setButtonBusy(btn, false);
+        }
 
-        if (res.redirected || res.cancelled) return;
+        if (res.redirected) return;
 
         if (!res.ok) {
           Sound?.play('warning');
-          showAuthAlert(alertBoxId, res.error || 'Google Sign-In failed.', 'error');
-          UI.toast('Google Sign-In Failed', res.error || 'Unable to sign in with Google.', 'error', true);
+          const msg = res.error || 'Google Sign-In failed.';
+          showAuthAlert(alertBoxId, msg, 'error');
+          if (!res.cancelled) {
+            UI.toast('Google Sign-In Failed', msg, 'error', true);
+          }
           return;
         }
 

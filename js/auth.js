@@ -7,6 +7,7 @@
   'use strict';
 
   const SESSION_KEY = 'fleetpulse_session_v1';
+  const REDIRECT_REMEMBER_KEY = 'fleetpulse_google_redirect_remember';
 
   // Existing connected Firebase project configuration (used if server config endpoint is unavailable)
   const CONNECTED_FIREBASE_CONFIG = {
@@ -23,9 +24,25 @@
     firebaseConfig: { ...CONNECTED_FIREBASE_CONFIG }
   };
   let firebaseReadyPromise = null;
+  let authListenerRegistered = false;
+  let activeAuthFlowInFlight = false;
+  const authChangeSubscribers = new Set();
 
   function isValidEmail(email) {
     return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(String(email || '').trim());
+  }
+
+  function withTimeout(promise, ms, label = 'operation') {
+    let timer;
+    return Promise.race([
+      promise,
+      new Promise((resolve) => {
+        timer = setTimeout(() => {
+          console.warn(`[Auth] ${label} timed out after ${ms}ms; continuing.`);
+          resolve(null);
+        }, ms);
+      })
+    ]).finally(() => clearTimeout(timer));
   }
 
   function readStorageSession() {
@@ -80,6 +97,16 @@
     return memorySession;
   }
 
+  function notifyAuthChange(session) {
+    authChangeSubscribers.forEach((cb) => {
+      try {
+        cb(session);
+      } catch (err) {
+        console.error('[Auth] Subscriber error:', err);
+      }
+    });
+  }
+
   function canUseFetchApi() {
     return (
       typeof global.fetch === 'function' &&
@@ -88,26 +115,33 @@
     );
   }
 
-  async function apiRequest(url, options = {}) {
-    const res = await global.fetch(url, {
-      credentials: 'same-origin',
-      headers: {
-        'Content-Type': 'application/json',
-        ...(options.headers || {})
-      },
-      ...options
-    });
+  async function apiRequest(url, options = {}, timeoutMs = 5000) {
+    const controller = typeof AbortController === 'function' ? new AbortController() : null;
+    const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
+    try {
+      const res = await global.fetch(url, {
+        credentials: 'same-origin',
+        signal: controller ? controller.signal : undefined,
+        headers: {
+          'Content-Type': 'application/json',
+          ...(options.headers || {})
+        },
+        ...options
+      });
 
-    const contentType = res.headers.get('content-type') || '';
-    if (!contentType.includes('application/json')) {
-      throw new Error('NON_JSON_RESPONSE');
+      const contentType = res.headers.get('content-type') || '';
+      if (!contentType.includes('application/json')) {
+        throw new Error('NON_JSON_RESPONSE');
+      }
+      const data = await res.json();
+      return { status: res.status, ok: res.ok, data };
+    } finally {
+      if (timer) clearTimeout(timer);
     }
-    const data = await res.json();
-    return { status: res.status, ok: res.ok, data };
   }
 
   /* ========================================================================
-     Firebase SDK Loader & Cloud Firestore Helpers
+     Firebase SDK Loader & Single-Instance Initialization
      ======================================================================== */
   function loadExternalScript(src, markerAttr) {
     return new Promise((resolve, reject) => {
@@ -131,6 +165,40 @@
       };
       script.onerror = () => reject(new Error(`Failed to load ${src}`));
       document.head.appendChild(script);
+    });
+  }
+
+  function registerAuthStateListener() {
+    if (authListenerRegistered || !global.firebase?.auth) return;
+    authListenerRegistered = true;
+
+    global.firebase.auth().onAuthStateChanged(async (fbUser) => {
+      console.log('[Auth] onAuthStateChanged triggered:', {
+        signedIn: Boolean(fbUser),
+        uid: fbUser?.uid || null,
+        email: fbUser?.email || null,
+        activeAuthFlowInFlight
+      });
+
+      if (!fbUser) {
+        if (!activeAuthFlowInFlight && memorySession) {
+          setMemorySession(null);
+          notifyAuthChange(null);
+        }
+        return;
+      }
+
+      // If user signed in via popup/redirect/persistence outside an active sync call, restore & notify
+      if (!activeAuthFlowInFlight && !memorySession) {
+        const stored = readStorageSession();
+        const remember = stored ? stored.remember !== false : true;
+        const provider =
+          fbUser.providerData?.[0]?.providerId === 'google.com' ? 'firebase-google' : 'firebase-password';
+        const syncRes = await syncFirebaseUserWithApp(fbUser, { remember, provider });
+        if (syncRes.ok) {
+          notifyAuthChange(syncRes.session);
+        }
+      }
     });
   }
 
@@ -160,7 +228,9 @@
         }
         if (!global.firebase.apps.length) {
           global.firebase.initializeApp(cfg);
+          console.log('[Auth] Firebase initialized:', cfg.projectId);
         }
+        registerAuthStateListener();
         return true;
       })().catch((err) => {
         firebaseReadyPromise = null;
@@ -171,7 +241,7 @@
     return firebaseReadyPromise;
   }
 
-  function waitForFirebaseAuthUser(timeoutMs = 1800) {
+  function waitForFirebaseAuthUser(timeoutMs = 2000) {
     if (!global.firebase?.auth) return Promise.resolve(null);
     const auth = global.firebase.auth();
     if (auth.currentUser) return Promise.resolve(auth.currentUser);
@@ -205,17 +275,24 @@
     try {
       await global.firebase.auth().setPersistence(mode);
     } catch (err) {
-      console.warn('Could not set Firebase persistence:', err);
+      console.warn('[Auth] Could not set Firebase persistence:', err?.code || err?.message || err);
     }
   }
 
+  /* ========================================================================
+     Cloud Firestore Profile Helpers (Non-blocking with timeout protection)
+     ======================================================================== */
   async function readUserFromFirestore(uid) {
     if (!uid || !global.firebase?.firestore) return null;
     try {
-      const snap = await global.firebase.firestore().collection('users').doc(uid).get();
-      return snap.exists ? snap.data() : null;
+      const snap = await withTimeout(
+        global.firebase.firestore().collection('users').doc(uid).get(),
+        1500,
+        'Firestore profile read'
+      );
+      return snap && snap.exists ? snap.data() : null;
     } catch (err) {
-      console.warn('Firestore profile read skipped:', err?.message || err);
+      console.warn('[Auth] Firestore profile read skipped:', err?.code || err?.message || err);
       return null;
     }
   }
@@ -227,14 +304,14 @@
     const fallbackName = cleanEmail ? cleanEmail.split('@')[0] : 'Fleet Operator';
     const resolvedName = String(name || fbUser.displayName || fallbackName).trim();
     const resolvedRole = String(role || 'Fleet Operations Lead').trim();
+    const nowIso = new Date().toISOString();
 
-    try {
+    const writeTask = (async () => {
       const db = global.firebase.firestore();
       const docRef = db.collection('users').doc(fbUser.uid);
       const existing = await docRef.get().catch(() => null);
       const existingData = existing && existing.exists ? existing.data() : null;
 
-      const nowIso = new Date().toISOString();
       const payload = {
         uid: fbUser.uid,
         name: existingData?.name || resolvedName,
@@ -257,73 +334,82 @@
         email: payload.email,
         createdAt: existingData?.createdAtIso || nowIso
       };
-    } catch (err) {
-      console.warn('Firestore profile save skipped:', err?.message || err);
+    })().catch((err) => {
+      console.warn('[Auth] Firestore profile write skipped:', err?.code || err?.message || err);
       return null;
-    }
+    });
+
+    // Wait briefly for Firestore; never block login or dashboard navigation if Firestore is offline/slow
+    return withTimeout(writeTask, 1500, 'Firestore profile save');
   }
 
   function mapFirebaseAuthError(err, context = 'login') {
     const code = String(err?.code || '');
+    const rawMsg = String(err?.message || 'Authentication failed.');
+    console.error(`[Auth] Firebase error (${context}):`, code || 'unknown', rawMsg, err);
+
+    let friendly = rawMsg;
+    let field = 'email';
+
     switch (code) {
       case 'auth/invalid-email':
-        return { field: 'email', error: 'Please enter a valid email address.' };
+        friendly = 'Please enter a valid email address.';
+        break;
       case 'auth/missing-email':
-        return { field: 'email', error: 'Please enter your email address.' };
+        friendly = 'Please enter your email address.';
+        break;
       case 'auth/user-not-found':
-        return { field: 'email', error: 'No account found with this email address.' };
+        friendly = 'No account found with this email address.';
+        break;
       case 'auth/wrong-password':
-        return { field: 'password', error: 'Incorrect password. Please try again.' };
+        field = 'password';
+        friendly = 'Incorrect password. Please try again.';
+        break;
       case 'auth/invalid-credential':
       case 'auth/invalid-login-credentials':
-        return {
-          field: 'password',
-          error: 'Invalid email or password. Check your credentials or use Google Sign-In.'
-        };
+        field = 'password';
+        friendly = 'Invalid email or password. Check your credentials or use Google Sign-In.';
+        break;
       case 'auth/email-already-in-use':
-        return {
-          field: 'email',
-          error: 'An account with this email already exists. Please sign in instead.'
-        };
+        friendly = 'An account with this email already exists. Please sign in instead.';
+        break;
       case 'auth/weak-password':
-        return {
-          field: 'password',
-          error: 'Password is too weak. Use at least 6 characters.'
-        };
+        field = 'password';
+        friendly = 'Password is too weak. Use at least 6 characters.';
+        break;
       case 'auth/too-many-requests':
-        return {
-          field: 'email',
-          error: 'Too many attempts. Please wait a moment and try again.'
-        };
+        friendly = 'Too many attempts. Please wait a moment and try again.';
+        break;
       case 'auth/user-disabled':
-        return {
-          field: 'email',
-          error: 'This account has been disabled. Contact your administrator.'
-        };
+        friendly = 'This account has been disabled. Contact your administrator.';
+        break;
       case 'auth/operation-not-allowed':
-        return {
-          field: 'email',
-          error:
-            context === 'google'
-              ? 'Google Sign-In is not enabled in Firebase Authentication Console.'
-              : 'Email/Password Sign-In is not enabled in Firebase Authentication Console.'
-        };
+        friendly =
+          context === 'google'
+            ? 'Google Sign-In is not enabled in Firebase Authentication Console.'
+            : 'Email/Password Sign-In is not enabled in Firebase Authentication Console.';
+        break;
       case 'auth/unauthorized-domain':
-        return {
-          field: 'email',
-          error: `Domain "${global.location?.hostname || 'current host'}" is not in Firebase Authorized Domains.`
-        };
+        friendly = `Domain "${global.location?.hostname || 'current host'}" is not listed in Firebase Authorized Domains.`;
+        break;
+      case 'auth/popup-closed-by-user':
+        friendly = 'Google sign-in popup was closed before finishing.';
+        break;
+      case 'auth/popup-blocked':
+        friendly = 'Popup was blocked by your browser.';
+        break;
+      case 'auth/cancelled-popup-request':
+        friendly = 'Previous Google sign-in popup was superseded or cancelled.';
+        break;
       case 'auth/network-request-failed':
-        return {
-          field: 'email',
-          error: 'Network error while connecting to Firebase. Check your internet connection.'
-        };
+        friendly = 'Network error while connecting to Firebase. Check your internet connection.';
+        break;
       default:
-        return {
-          field: 'email',
-          error: err?.message || 'Authentication failed. Please try again.'
-        };
+        break;
     }
+
+    const detailedError = code && !friendly.includes(code) ? `${friendly} [${code}]` : friendly;
+    return { field, code, rawMessage: rawMsg, error: detailedError };
   }
 
   async function syncFirebaseUserWithApp(fbUser, { remember = true, name = '', role = '', provider = 'firebase' } = {}) {
@@ -336,44 +422,47 @@
       fsProfile?.name || name || fbUser.displayName || (fbUser.email ? fbUser.email.split('@')[0] : 'Fleet Operator')
     ).trim();
     const resolvedRole = String(fsProfile?.role || role || 'Fleet Operations Lead').trim();
+    let created = false;
+    let userPayload = {
+      id: fbUser.uid,
+      name: resolvedName,
+      role: resolvedRole,
+      email: String(fbUser.email || '').trim().toLowerCase(),
+      authProvider: provider
+    };
 
     if (authMode === 'server' || canUseFetchApi()) {
       try {
         const idToken = await fbUser.getIdToken();
-        const res = await apiRequest('/api/auth/firebase-session', {
-          method: 'POST',
-          body: JSON.stringify({
-            idToken,
-            remember,
-            name: resolvedName,
-            role: resolvedRole
-          })
-        });
+        const res = await apiRequest(
+          '/api/auth/firebase-session',
+          {
+            method: 'POST',
+            body: JSON.stringify({
+              idToken,
+              remember,
+              name: resolvedName,
+              role: resolvedRole
+            })
+          },
+          4500
+        );
         if (res.ok && res.data?.ok && res.data.user) {
           authMode = 'server';
-          const session = setMemorySession(res.data.user, res.data.remember !== false);
-          return { ok: true, session, created: Boolean(res.data.created) };
-        }
-        if (res.status === 401 || res.status === 400) {
+          userPayload = res.data.user;
+          created = Boolean(res.data.created);
+        } else if (res.status === 401 || res.status === 400) {
+          console.warn('[Auth] Server token verification returned:', res.status, res.data?.error);
           return { ok: false, field: 'email', error: res.data?.error || 'Session verification failed.' };
         }
-      } catch {
-        // Static hosting or offline server: keep verified Firebase client session
+      } catch (err) {
+        console.warn('[Auth] Server session sync fallback to verified Firebase client session:', err?.message || err);
         authMode = 'firebase';
       }
     }
 
-    const session = setMemorySession(
-      {
-        id: fbUser.uid,
-        name: resolvedName,
-        role: resolvedRole,
-        email: String(fbUser.email || '').trim().toLowerCase(),
-        authProvider: provider
-      },
-      remember
-    );
-    return { ok: true, session, created: false };
+    const session = setMemorySession(userPayload, remember);
+    return { ok: true, session, created };
   }
 
   const Auth = {
@@ -385,14 +474,21 @@
       return firebaseConfigState;
     },
 
+    onAuthChange(cb) {
+      if (typeof cb === 'function') {
+        authChangeSubscribers.add(cb);
+      }
+      return () => authChangeSubscribers.delete(cb);
+    },
+
     async init() {
       let serverAuthenticated = false;
 
       if (canUseFetchApi()) {
         try {
           const [sessRes, cfgRes] = await Promise.all([
-            apiRequest('/api/auth/session', { method: 'GET' }),
-            apiRequest('/api/auth/config', { method: 'GET' }).catch(() => null)
+            apiRequest('/api/auth/session', { method: 'GET' }, 4000),
+            apiRequest('/api/auth/config', { method: 'GET' }, 4000).catch(() => null)
           ]);
           authMode = 'server';
 
@@ -417,19 +513,47 @@
       try {
         await ensureFirebaseReady();
 
-        // Complete any pending Google redirect sign-in
-        const redirectRes = await global.firebase.auth().getRedirectResult().catch(() => null);
-        if (redirectRes && redirectRes.user) {
-          const syncRes = await syncFirebaseUserWithApp(redirectRes.user, {
-            remember: true,
-            provider: 'firebase-google'
+        // Handle return from signInWithRedirect if popup fallback was used
+        const redirectRes = await global.firebase
+          .auth()
+          .getRedirectResult()
+          .catch((err) => {
+            if (err && err.code) {
+              console.error('[Auth] getRedirectResult error:', err.code, err.message);
+            }
+            return null;
           });
-          if (syncRes.ok) {
-            return { session: syncRes.session, redirectSignedIn: true };
+
+        if (redirectRes && redirectRes.user) {
+          console.log('[Auth] Google authentication completed (redirect).');
+          console.log('[Auth] Firebase user credential received:', {
+            uid: redirectRes.user.uid,
+            email: redirectRes.user.email
+          });
+          let remember = true;
+          try {
+            const flag = sessionStorage.getItem(REDIRECT_REMEMBER_KEY);
+            if (flag !== null) {
+              remember = flag !== '0';
+              sessionStorage.removeItem(REDIRECT_REMEMBER_KEY);
+            }
+          } catch {}
+
+          activeAuthFlowInFlight = true;
+          try {
+            const syncRes = await syncFirebaseUserWithApp(redirectRes.user, {
+              remember,
+              provider: 'firebase-google'
+            });
+            if (syncRes.ok) {
+              return { session: syncRes.session, redirectSignedIn: true };
+            }
+          } finally {
+            activeAuthFlowInFlight = false;
           }
         }
 
-        // Maintain Firebase session if active (e.g. after server restart or static deploy)
+        // Maintain Firebase session across page reloads
         const fbUser = await waitForFirebaseAuthUser();
         if (fbUser && !serverAuthenticated) {
           const stored = readStorageSession();
@@ -442,7 +566,6 @@
             return { session: syncRes.session, redirectSignedIn: false };
           }
         } else if (fbUser && serverAuthenticated) {
-          // Refresh profile fields from Firestore if available
           const fsDoc = await readUserFromFirestore(fbUser.uid);
           if (fsDoc && memorySession) {
             memorySession = setMemorySession(
@@ -460,7 +583,7 @@
           setMemorySession(null);
         }
       } catch (err) {
-        console.warn('Firebase init warning:', err?.message || err);
+        console.warn('[Auth] Firebase init warning:', err?.code || err?.message || err);
         if (!serverAuthenticated) {
           setMemorySession(null);
         }
@@ -519,17 +642,27 @@
         return { ok: false, field: 'password', error: 'Please enter your password.' };
       }
 
+      activeAuthFlowInFlight = true;
       try {
         await ensureFirebaseReady();
         await setFirebasePersistence(remember);
         const cred = await global.firebase.auth().signInWithEmailAndPassword(cleanEmail, rawPassword);
+        if (!cred || !cred.user) {
+          throw new Error('Firebase login succeeded without returning a user credential.');
+        }
+        console.log('[Auth] Firebase user credential received (email):', {
+          uid: cred.user.uid,
+          email: cred.user.email
+        });
         return await syncFirebaseUserWithApp(cred.user, {
           remember,
           provider: 'firebase-password'
         });
       } catch (err) {
         const mapped = mapFirebaseAuthError(err, 'login');
-        return { ok: false, field: mapped.field, error: mapped.error };
+        return { ok: false, field: mapped.field, code: mapped.code, error: mapped.error };
+      } finally {
+        activeAuthFlowInFlight = false;
       }
     },
 
@@ -565,11 +698,19 @@
         return { ok: false, field: 'confirmPassword', error: 'Passwords do not match.' };
       }
 
+      activeAuthFlowInFlight = true;
       try {
         await ensureFirebaseReady();
         await setFirebasePersistence(true);
         const cred = await global.firebase.auth().createUserWithEmailAndPassword(cleanEmail, rawPassword);
+        if (!cred || !cred.user) {
+          throw new Error('Firebase signup succeeded without returning a user credential.');
+        }
         await cred.user.updateProfile({ displayName: cleanName }).catch(() => {});
+        console.log('[Auth] Firebase user credential received (signup):', {
+          uid: cred.user.uid,
+          email: cred.user.email
+        });
         return await syncFirebaseUserWithApp(cred.user, {
           remember: true,
           name: cleanName,
@@ -578,34 +719,83 @@
         });
       } catch (err) {
         const mapped = mapFirebaseAuthError(err, 'signup');
-        return { ok: false, field: mapped.field, error: mapped.error };
+        return { ok: false, field: mapped.field, code: mapped.code, error: mapped.error };
+      } finally {
+        activeAuthFlowInFlight = false;
       }
     },
 
     async loginWithGoogle({ remember = true } = {}) {
+      activeAuthFlowInFlight = true;
       try {
         await ensureFirebaseReady();
         await setFirebasePersistence(remember);
+
         const provider = new global.firebase.auth.GoogleAuthProvider();
         provider.setCustomParameters({ prompt: 'select_account' });
 
-        const cred = await global.firebase.auth().signInWithPopup(provider);
-        return await syncFirebaseUserWithApp(cred.user, {
+        console.log('[Auth] Firebase popup opened.');
+        const result = await global.firebase.auth().signInWithPopup(provider);
+        console.log('[Auth] Google authentication completed.');
+
+        const fbUser = result?.user || global.firebase.auth().currentUser;
+        if (!fbUser) {
+          throw new Error('Google sign-in completed, but Firebase user credential was missing.');
+        }
+
+        console.log('[Auth] Firebase user credential received:', {
+          uid: fbUser.uid,
+          email: fbUser.email,
+          displayName: fbUser.displayName
+        });
+
+        return await syncFirebaseUserWithApp(fbUser, {
           remember,
           provider: 'firebase-google'
         });
       } catch (err) {
-        if (err && err.code === 'auth/popup-blocked' && global.firebase?.auth) {
+        // Recover if Firebase signed the user in despite a popup-closed/communication hiccup
+        const currentUser = global.firebase?.auth?.().currentUser;
+        if (currentUser) {
+          console.warn('[Auth] Popup reported error after user authenticated; completing session:', err?.code);
+          console.log('[Auth] Firebase user credential received (recovery):', {
+            uid: currentUser.uid,
+            email: currentUser.email
+          });
+          return await syncFirebaseUserWithApp(currentUser, {
+            remember,
+            provider: 'firebase-google'
+          });
+        }
+
+        const redirectFallbackCodes = new Set([
+          'auth/popup-blocked',
+          'auth/cancelled-popup-request',
+          'auth/internal-error',
+          'auth/operation-not-supported-in-this-environment'
+        ]);
+
+        if (err && redirectFallbackCodes.has(err.code) && global.firebase?.auth) {
+          console.warn('[Auth] Popup unreliable (' + err.code + '); falling back to signInWithRedirect.');
+          try {
+            sessionStorage.setItem(REDIRECT_REMEMBER_KEY, remember ? '1' : '0');
+          } catch {}
           const provider = new global.firebase.auth.GoogleAuthProvider();
           provider.setCustomParameters({ prompt: 'select_account' });
           await global.firebase.auth().signInWithRedirect(provider);
           return { ok: false, redirected: true };
         }
-        if (err && err.code === 'auth/popup-closed-by-user') {
-          return { ok: false, cancelled: true };
-        }
+
         const mapped = mapFirebaseAuthError(err, 'google');
-        return { ok: false, field: mapped.field, error: mapped.error };
+        return {
+          ok: false,
+          field: mapped.field,
+          code: mapped.code,
+          cancelled: err?.code === 'auth/popup-closed-by-user',
+          error: mapped.error
+        };
+      } finally {
+        activeAuthFlowInFlight = false;
       }
     },
 
@@ -624,7 +814,7 @@
         return { ok: true };
       } catch (err) {
         const mapped = mapFirebaseAuthError(err, 'reset');
-        return { ok: false, field: mapped.field, error: mapped.error };
+        return { ok: false, field: mapped.field, code: mapped.code, error: mapped.error };
       }
     },
 
@@ -647,19 +837,23 @@
             await fbUser.updateProfile({ displayName: cleanName }).catch(() => {});
           }
           if (global.firebase?.firestore) {
-            await global.firebase
-              .firestore()
-              .collection('users')
-              .doc(fbUser.uid)
-              .set(
-                {
-                  name: cleanName,
-                  role: cleanRole,
-                  updatedAt: global.firebase.firestore.FieldValue.serverTimestamp()
-                },
-                { merge: true }
-              )
-              .catch(() => {});
+            await withTimeout(
+              global.firebase
+                .firestore()
+                .collection('users')
+                .doc(fbUser.uid)
+                .set(
+                  {
+                    name: cleanName,
+                    role: cleanRole,
+                    updatedAt: global.firebase.firestore.FieldValue.serverTimestamp()
+                  },
+                  { merge: true }
+                )
+                .catch(() => {}),
+              1500,
+              'Firestore profile update'
+            );
           }
         }
       } catch {
@@ -696,6 +890,7 @@
     },
 
     async logout() {
+      activeAuthFlowInFlight = true;
       try {
         if (global.firebase?.apps?.length && global.firebase?.auth) {
           await global.firebase.auth().signOut();
@@ -711,6 +906,7 @@
         }
       }
       setMemorySession(null);
+      activeAuthFlowInFlight = false;
     }
   };
 
