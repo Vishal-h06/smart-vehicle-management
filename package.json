@@ -4,6 +4,7 @@
   "description": "FleetPulse — Smart Vehicle Management System",
   "private": true,
   "scripts": {
+    "build": "node --check server.js",
     "start": "node server.js"
   },
   "engines": {
