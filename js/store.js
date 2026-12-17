@@ -602,10 +602,12 @@
     // Drivers CRUD & Assignment
     saveDriver(payload, editId = null) {
       let targetDriverId = editId;
+      let prevVehicleId = null;
 
       if (editId) {
         const idx = state.drivers.findIndex((d) => d.id === editId);
         if (idx !== -1) {
+          prevVehicleId = state.drivers[idx].assignedVehicleId || null;
           state.drivers[idx] = { ...state.drivers[idx], ...payload };
           this.addActivity(`Updated driver ${payload.name}`, `Status: ${payload.availability}`, 'blue');
         }
@@ -618,15 +620,18 @@
           lastActivity: 'Newly onboarded to fleet',
           ...payload
         };
+        if (!newDrv.lastActivity) newDrv.lastActivity = 'Newly onboarded to fleet';
         state.drivers.unshift(newDrv);
         this.addActivity(`Onboarded driver ${newDrv.name}`, `License ${newDrv.license}`, 'green');
       }
 
-      this.syncVehicleAssignment(targetDriverId, payload.assignedVehicleId || null);
+      const nextVehicleId = payload.assignedVehicleId || null;
+      const updateActivity = editId ? prevVehicleId !== nextVehicleId && !payload.lastActivity : !payload.lastActivity;
+      this.syncVehicleAssignment(targetDriverId, nextVehicleId, updateActivity);
       saveState();
     },
 
-    syncVehicleAssignment(driverId, vehicleId) {
+    syncVehicleAssignment(driverId, vehicleId, updateActivity = true) {
       // Clear previous vehicle assigned to this driver
       state.vehicles.forEach((v) => {
         if (v.assignedDriverId === driverId && v.id !== vehicleId) {
@@ -648,7 +653,9 @@
         if (veh) {
           veh.assignedDriverId = driverId;
           driver.assignedVehicleId = vehicleId;
-          driver.lastActivity = `Assigned to ${veh.name} (${veh.registration})`;
+          if (updateActivity) {
+            driver.lastActivity = `Assigned to ${veh.name} (${veh.registration})`;
+          }
         }
       } else {
         driver.assignedVehicleId = null;

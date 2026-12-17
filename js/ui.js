@@ -89,9 +89,9 @@
       setTimeout(() => {
         el.style.opacity = '0';
         el.style.transform = 'translateX(20px)';
-        el.style.transition = 'all 200ms ease';
-        setTimeout(() => el.remove(), 220);
-      }, 3400);
+        el.style.transition = 'all 140ms ease';
+        setTimeout(() => el.remove(), 150);
+      }, 1800);
     },
 
     openModal(id) {

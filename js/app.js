@@ -5,6 +5,7 @@
 (function () {
   'use strict';
 
+  const Auth = window.FleetAuth;
   const Store = window.FleetStore;
   const UI = window.FleetUI;
   const Charts = window.FleetCharts;
@@ -26,26 +27,645 @@
   /* ========================================================================
      Initialization
      ======================================================================== */
-  document.addEventListener('DOMContentLoaded', () => {
+  document.addEventListener('DOMContentLoaded', async () => {
     restoreSidebarState();
     applyThemeUI(Store.getTheme());
     applySoundUI(Sound ? Sound.isEnabled() : true);
+    bindAuthScreen();
     bindNavigation();
     bindGlobalSearch();
     bindTopbarDropdowns();
     bindModalsAndForms();
     bindSettings();
-    renderAll();
+    if (Auth?.init) {
+      await Auth.init();
+      await initFirebaseAndGoogleUI();
+    }
+    syncAuthState();
 
     // Re-draw charts on viewport resize
     let resizeTimer;
     window.addEventListener('resize', () => {
+      if (!Auth?.isAuthenticated()) return;
       clearTimeout(resizeTimer);
       resizeTimer = setTimeout(() => {
         renderActiveCharts();
       }, 140);
     });
   });
+
+  /* ========================================================================
+     Authentication Lifecycle & Auth Screen
+     ======================================================================== */
+  function syncAuthState() {
+    const session = Auth?.getSession();
+    if (session) {
+      document.documentElement.setAttribute('data-auth', 'authenticated');
+      Store.updateProfile({
+        name: session.name,
+        role: session.role,
+        email: session.email
+      });
+      renderAll();
+      if (activeView === 'livemap') {
+        window.FleetLiveMap?.startSimulation();
+      }
+    } else {
+      document.documentElement.setAttribute('data-auth', 'guest');
+      window.FleetLiveMap?.stopSimulation();
+      document.getElementById('notifDropdown')?.classList.remove('open');
+      document.getElementById('profileDropdown')?.classList.remove('open');
+      document.querySelectorAll('.modal-backdrop.open').forEach((m) => m.classList.remove('open'));
+      switchAuthMode('login');
+    }
+  }
+
+  function switchAuthMode(mode) {
+    const tabsWrap = document.getElementById('authTabs');
+    const loginForm = document.getElementById('loginForm');
+    const signupForm = document.getElementById('signupForm');
+    const resetForm = document.getElementById('resetForm');
+
+    [loginForm, signupForm, resetForm].forEach((f) => f?.classList.remove('active'));
+    clearAuthFeedback();
+
+    if (mode === 'signup') {
+      tabsWrap?.classList.remove('hidden');
+      signupForm?.classList.add('active');
+    } else if (mode === 'reset') {
+      tabsWrap?.classList.add('hidden');
+      resetForm?.classList.add('active');
+    } else {
+      tabsWrap?.classList.remove('hidden');
+      loginForm?.classList.add('active');
+    }
+
+    document.querySelectorAll('.auth-tab[data-auth-mode]').forEach((tab) => {
+      const isActive = tab.getAttribute('data-auth-mode') === mode;
+      tab.classList.toggle('active', isActive);
+      tab.setAttribute('aria-selected', isActive ? 'true' : 'false');
+    });
+  }
+
+  function clearAuthFeedback() {
+    ['loginErrorBox', 'signupErrorBox', 'resetErrorBox'].forEach((id) => {
+      const box = document.getElementById(id);
+      if (box) {
+        box.textContent = '';
+        box.classList.remove('open', 'error', 'success');
+      }
+    });
+    document.querySelectorAll('.auth-card .input-error').forEach((el) => el.classList.remove('input-error'));
+  }
+
+  function showAuthAlert(boxId, message, type = 'error', fieldEl = null) {
+    const box = document.getElementById(boxId);
+    if (box) {
+      box.textContent = message;
+      box.classList.remove('error', 'success');
+      box.classList.add('open', type);
+    }
+    if (fieldEl) {
+      fieldEl.classList.add('input-error');
+      fieldEl.focus();
+    }
+  }
+
+  function updatePasswordStrengthUI(password) {
+    const bar = document.getElementById('signupStrengthBar');
+    const text = document.getElementById('signupStrengthText');
+    if (!bar || !text || !Auth) return;
+
+    const result = Auth.evaluatePasswordStrength(password);
+    bar.className = 'pw-strength-bar';
+    if (result.level !== 'none') {
+      bar.classList.add(result.level);
+    }
+    text.textContent = result.label;
+  }
+
+  function setButtonBusy(btn, busy) {
+    if (!btn) return;
+    btn.disabled = busy;
+    btn.style.opacity = busy ? '0.72' : '';
+    btn.style.pointerEvents = busy ? 'none' : '';
+  }
+
+  function renderGoogleButtons(clientId) {
+    if (!window.google?.accounts?.id || !clientId) return;
+
+    window.google.accounts.id.initialize({
+      client_id: clientId,
+      callback: async (response) => {
+        const remember = Boolean(document.getElementById('loginRemember')?.checked);
+        const res = await Auth.loginWithGoogle({ credential: response.credential, remember });
+        if (res.ok) {
+          syncAuthState();
+          Sound?.play('success');
+          UI.toast(
+            res.created ? 'Google Account Linked' : 'Signed In with Google',
+            `Welcome, ${res.session.name}!`,
+            'success',
+            true
+          );
+        } else {
+          Sound?.play('warning');
+          showAuthAlert('loginErrorBox', res.error || 'Google Sign-In failed.', 'error');
+        }
+      }
+    });
+
+    const theme = Store.getTheme() === 'dark' ? 'filled_black' : 'outline';
+    const loginContainer = document.getElementById('gsiLoginContainer');
+    const signupContainer = document.getElementById('gsiSignupContainer');
+    const loginBtn = document.getElementById('loginGoogleBtn');
+    const signupBtn = document.getElementById('signupGoogleBtn');
+
+    if (loginContainer) {
+      loginContainer.innerHTML = '';
+      window.google.accounts.id.renderButton(loginContainer, {
+        theme,
+        size: 'large',
+        width: 380,
+        text: 'continue_with'
+      });
+      loginContainer.classList.add('active');
+      if (loginBtn) loginBtn.style.display = 'none';
+    }
+
+    if (signupContainer) {
+      signupContainer.innerHTML = '';
+      window.google.accounts.id.renderButton(signupContainer, {
+        theme,
+        size: 'large',
+        width: 380,
+        text: 'signup_with'
+      });
+      signupContainer.classList.add('active');
+      if (signupBtn) signupBtn.style.display = 'none';
+    }
+  }
+
+  let firebaseInitPromise = null;
+
+  function loadExternalScript(src, markerAttr) {
+    return new Promise((resolve, reject) => {
+      const existing = document.querySelector(`script[${markerAttr}="1"]`);
+      if (existing) {
+        if (existing.getAttribute('data-loaded') === '1') {
+          resolve();
+        } else {
+          existing.addEventListener('load', resolve, { once: true });
+          existing.addEventListener('error', reject, { once: true });
+        }
+        return;
+      }
+      const script = document.createElement('script');
+      script.src = src;
+      script.async = true;
+      script.setAttribute(markerAttr, '1');
+      script.onload = () => {
+        script.setAttribute('data-loaded', '1');
+        resolve();
+      };
+      script.onerror = () => reject(new Error(`Failed to load ${src}`));
+      document.head.appendChild(script);
+    });
+  }
+
+  async function ensureFirebaseReady() {
+    const fbState = Auth?.getFirebaseConfig ? Auth.getFirebaseConfig() : null;
+    if (!fbState?.firebaseConfigured || !fbState?.firebaseConfig) return false;
+
+    if (!firebaseInitPromise) {
+      firebaseInitPromise = (async () => {
+        await loadExternalScript(
+          'https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js',
+          'data-firebase-app'
+        );
+        await loadExternalScript(
+          'https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js',
+          'data-firebase-auth'
+        );
+        if (window.firebase && !window.firebase.apps.length) {
+          window.firebase.initializeApp(fbState.firebaseConfig);
+        }
+        return true;
+      })().catch((err) => {
+        firebaseInitPromise = null;
+        throw err;
+      });
+    }
+    return firebaseInitPromise;
+  }
+
+  async function finishFirebaseGoogleUser(fbUser, remember) {
+    const idToken = await fbUser.getIdToken();
+    const res = await Auth.loginWithFirebaseToken({ idToken, remember });
+    if (res.ok) {
+      syncAuthState();
+      Sound?.play('success');
+      UI.toast(
+        res.created ? 'Google Account Linked' : 'Signed In with Google',
+        `Welcome, ${res.session.name}!`,
+        'success',
+        true
+      );
+      return true;
+    }
+    Sound?.play('warning');
+    showAuthAlert('loginErrorBox', res.error || 'Firebase Google Sign-In failed.', 'error');
+    return false;
+  }
+
+  async function startFirebaseGoogleSignIn(triggerBtn = null) {
+    setButtonBusy(triggerBtn, true);
+    try {
+      const ready = await ensureFirebaseReady();
+      if (!ready || !window.firebase?.auth) {
+        UI.toast('Firebase Unavailable', 'Could not initialize Firebase Authentication.', 'warning');
+        return;
+      }
+      const provider = new window.firebase.auth.GoogleAuthProvider();
+      provider.setCustomParameters({ prompt: 'select_account' });
+      const remember = Boolean(document.getElementById('loginRemember')?.checked ?? true);
+
+      const result = await window.firebase.auth().signInWithPopup(provider);
+      if (result && result.user) {
+        await finishFirebaseGoogleUser(result.user, remember);
+      }
+    } catch (err) {
+      if (err && err.code === 'auth/popup-blocked' && window.firebase?.auth) {
+        const provider = new window.firebase.auth.GoogleAuthProvider();
+        provider.setCustomParameters({ prompt: 'select_account' });
+        await window.firebase.auth().signInWithRedirect(provider);
+        return;
+      }
+      if (err && err.code === 'auth/popup-closed-by-user') {
+        return;
+      }
+      Sound?.play('warning');
+      const msg = err?.message || 'Google Sign-In failed.';
+      showAuthAlert('loginErrorBox', msg, 'error');
+      showAuthAlert('signupErrorBox', msg, 'error');
+    } finally {
+      setButtonBusy(triggerBtn, false);
+    }
+  }
+
+  function parseFirebaseConfigSnippet(raw) {
+    const text = String(raw || '');
+    const pick = (key) => {
+      const m = text.match(new RegExp(`["']?${key}["']?\\s*:\\s*["']([^"']+)["']`));
+      return m ? m[1].trim() : '';
+    };
+    return {
+      apiKey: pick('apiKey'),
+      authDomain: pick('authDomain'),
+      projectId: pick('projectId'),
+      appId: pick('appId')
+    };
+  }
+
+  async function initFirebaseAndGoogleUI() {
+    const fbState = Auth?.getFirebaseConfig ? Auth.getFirebaseConfig() : null;
+    if (fbState?.firebaseConfigured) {
+      try {
+        await ensureFirebaseReady();
+        if (!Auth.isAuthenticated() && window.firebase?.auth) {
+          const redirectRes = await window.firebase.auth().getRedirectResult();
+          if (redirectRes && redirectRes.user) {
+            const remember = Boolean(document.getElementById('loginRemember')?.checked ?? true);
+            await finishFirebaseGoogleUser(redirectRes.user, remember);
+          }
+        }
+      } catch (err) {
+        console.warn('Firebase init warning:', err);
+      }
+      return;
+    }
+
+    initGoogleSignInUI();
+  }
+
+  function initGoogleSignInUI() {
+    if (!Auth?.getGoogleConfig) return;
+    const cfg = Auth.getGoogleConfig();
+    if (!cfg.googleOAuthConfigured || !cfg.googleClientId) return;
+
+    if (window.google?.accounts?.id) {
+      renderGoogleButtons(cfg.googleClientId);
+      return;
+    }
+
+    const existingScript = document.querySelector('script[data-google-gsi="1"]');
+    if (existingScript) return;
+
+    const script = document.createElement('script');
+    script.src = 'https://accounts.google.com/gsi/client';
+    script.async = true;
+    script.defer = true;
+    script.setAttribute('data-google-gsi', '1');
+    script.onload = () => renderGoogleButtons(cfg.googleClientId);
+    script.onerror = () => {
+      UI.toast('Google Sign-In Unavailable', 'Could not load Google Identity Services script.', 'warning');
+    };
+    document.head.appendChild(script);
+  }
+
+  function bindAuthScreen() {
+    if (!Auth) return;
+
+    // Mode tabs & inline switch links
+    document.querySelectorAll('[data-auth-mode]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        Sound?.play('nav');
+        switchAuthMode(btn.getAttribute('data-auth-mode'));
+      });
+    });
+
+    // Auth theme toggle
+    document.getElementById('authThemeBtn')?.addEventListener('click', () => {
+      const next = Store.getTheme() === 'dark' ? 'light' : 'dark';
+      setThemeWithFeedback(next);
+    });
+
+    // Show reset form
+    document.getElementById('showResetBtn')?.addEventListener('click', () => {
+      const currentEmail = document.getElementById('loginEmail')?.value.trim();
+      switchAuthMode('reset');
+      if (currentEmail) {
+        const resetEmail = document.getElementById('resetEmail');
+        if (resetEmail) resetEmail.value = currentEmail;
+      }
+    });
+
+    document.getElementById('backToLoginBtn')?.addEventListener('click', () => {
+      switchAuthMode('login');
+    });
+
+    // Password visibility toggles
+    document.querySelectorAll('[data-toggle-pw]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const targetId = btn.getAttribute('data-toggle-pw');
+        const input = document.getElementById(targetId);
+        if (!input) return;
+        const showing = input.type === 'text';
+        input.type = showing ? 'password' : 'text';
+        btn.classList.toggle('visible', !showing);
+        btn.setAttribute('aria-label', showing ? 'Show password' : 'Hide password');
+        btn.innerHTML = showing
+          ? '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>'
+          : '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94"></path><path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19"></path><line x1="1" y1="1" x2="23" y2="23"></line></svg>';
+      });
+    });
+
+    // Clear input errors on typing
+    document.querySelectorAll('.auth-card input, .auth-card select').forEach((el) => {
+      el.addEventListener('input', () => el.classList.remove('input-error'));
+    });
+
+    // Live password strength indicator
+    document.getElementById('signupPassword')?.addEventListener('input', (e) => {
+      updatePasswordStrengthUI(e.target.value);
+    });
+
+    // Quick Demo Login
+    document.getElementById('demoLoginBtn')?.addEventListener('click', async (e) => {
+      const btn = e.currentTarget;
+      const creds = Auth.getDemoCredentials();
+      document.getElementById('loginEmail').value = creds.email;
+      document.getElementById('loginPassword').value = creds.password;
+      document.getElementById('loginRemember').checked = true;
+      clearAuthFeedback();
+      setButtonBusy(btn, true);
+      const res = await Auth.login({ email: creds.email, password: creds.password, remember: true });
+      setButtonBusy(btn, false);
+      if (res.ok) {
+        syncAuthState();
+        Sound?.play('success');
+        UI.toast('Demo Session Active', `Signed in as ${res.session.name}.`, 'success', true);
+      } else {
+        Sound?.play('warning');
+        showAuthAlert('loginErrorBox', res.error || 'Demo sign in failed.', 'error');
+      }
+    });
+
+    // Firebase Google Sign-In / Setup Modal
+    ['loginGoogleBtn', 'signupGoogleBtn'].forEach((id) => {
+      document.getElementById(id)?.addEventListener('click', (e) => {
+        const fbState = Auth.getFirebaseConfig ? Auth.getFirebaseConfig() : {};
+        if (fbState.firebaseConfigured) {
+          clearAuthFeedback();
+          startFirebaseGoogleSignIn(e.currentTarget);
+          return;
+        }
+
+        const cfg = Auth.getGoogleConfig ? Auth.getGoogleConfig() : {};
+        if (cfg.googleOAuthConfigured && window.google?.accounts?.id) {
+          window.google.accounts.id.prompt();
+          return;
+        }
+
+        const errBox = document.getElementById('googleSetupErrorBox');
+        if (errBox) {
+          errBox.textContent = '';
+          errBox.classList.remove('open', 'error', 'success');
+        }
+        const originEl = document.getElementById('googleOriginCode');
+        if (originEl && window.location?.hostname) {
+          originEl.textContent = window.location.hostname;
+        }
+        Sound?.play('nav');
+        UI.openModal('googleSetupModalBackdrop');
+      });
+    });
+
+    document.getElementById('fbSnippetInput')?.addEventListener('input', (e) => {
+      const parsed = parseFirebaseConfigSnippet(e.target.value);
+      if (parsed.apiKey) document.getElementById('fbApiKey').value = parsed.apiKey;
+      if (parsed.authDomain) document.getElementById('fbAuthDomain').value = parsed.authDomain;
+      if (parsed.projectId) document.getElementById('fbProjectId').value = parsed.projectId;
+      if (parsed.appId) document.getElementById('fbAppId').value = parsed.appId;
+    });
+
+    document.getElementById('googleSetupForm')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const errBox = document.getElementById('googleSetupErrorBox');
+      if (errBox) {
+        errBox.textContent = '';
+        errBox.classList.remove('open', 'error', 'success');
+      }
+
+      const apiKeyEl = document.getElementById('fbApiKey');
+      const authDomainEl = document.getElementById('fbAuthDomain');
+      const projectIdEl = document.getElementById('fbProjectId');
+      const appIdEl = document.getElementById('fbAppId');
+      const submitBtn = e.target.querySelector('button[type="submit"]');
+
+      setButtonBusy(submitBtn, true);
+      const res = await Auth.saveFirebaseConfig({
+        apiKey: apiKeyEl.value,
+        authDomain: authDomainEl.value,
+        projectId: projectIdEl.value,
+        appId: appIdEl.value
+      });
+      setButtonBusy(submitBtn, false);
+
+      if (!res.ok) {
+        Sound?.play('warning');
+        showAuthAlert('googleSetupErrorBox', res.error, 'error', apiKeyEl);
+        return;
+      }
+
+      e.target.reset();
+      UI.closeModal('googleSetupModalBackdrop');
+      Sound?.play('success');
+      UI.toast('Firebase Connected', 'Launching Google account chooser...', 'success', true);
+      await startFirebaseGoogleSignIn();
+    });
+
+    // Login Form Submit
+    document.getElementById('loginForm')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      clearAuthFeedback();
+
+      const emailEl = document.getElementById('loginEmail');
+      const passEl = document.getElementById('loginPassword');
+      const remember = Boolean(document.getElementById('loginRemember')?.checked);
+      const submitBtn = e.target.querySelector('button[type="submit"]');
+
+      setButtonBusy(submitBtn, true);
+      const res = await Auth.login({
+        email: emailEl.value,
+        password: passEl.value,
+        remember
+      });
+      setButtonBusy(submitBtn, false);
+
+      if (!res.ok) {
+        Sound?.play('warning');
+        const targetField = res.field === 'password' ? passEl : emailEl;
+        showAuthAlert('loginErrorBox', res.error, 'error', targetField);
+        return;
+      }
+
+      e.target.reset();
+      document.getElementById('loginRemember').checked = true;
+      syncAuthState();
+      Sound?.play('success');
+      UI.toast('Welcome Back', `Signed in as ${res.session.name}.`, 'success', true);
+    });
+
+    // Sign Up Form Submit
+    document.getElementById('signupForm')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      clearAuthFeedback();
+
+      const nameEl = document.getElementById('signupName');
+      const roleEl = document.getElementById('signupRole');
+      const emailEl = document.getElementById('signupEmail');
+      const passEl = document.getElementById('signupPassword');
+      const confirmEl = document.getElementById('signupConfirmPassword');
+      const termsEl = document.getElementById('signupTerms');
+      const submitBtn = e.target.querySelector('button[type="submit"]');
+
+      if (!termsEl?.checked) {
+        Sound?.play('warning');
+        showAuthAlert('signupErrorBox', 'Please accept the FleetPulse operations & telemetry access policy.', 'error', termsEl);
+        return;
+      }
+
+      setButtonBusy(submitBtn, true);
+      const res = await Auth.signup({
+        name: nameEl.value,
+        role: roleEl.value,
+        email: emailEl.value,
+        password: passEl.value,
+        confirmPassword: confirmEl.value
+      });
+      setButtonBusy(submitBtn, false);
+
+      if (!res.ok) {
+        Sound?.play('warning');
+        const fieldMap = {
+          name: nameEl,
+          email: emailEl,
+          password: passEl,
+          confirmPassword: confirmEl
+        };
+        showAuthAlert('signupErrorBox', res.error, 'error', fieldMap[res.field] || null);
+        return;
+      }
+
+      e.target.reset();
+      updatePasswordStrengthUI('');
+      syncAuthState();
+      Sound?.play('success');
+      UI.toast('Account Created', `Welcome to FleetPulse, ${res.session.name}!`, 'success', true);
+    });
+
+    // Reset Password Form Submit
+    document.getElementById('resetForm')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      clearAuthFeedback();
+
+      const emailEl = document.getElementById('resetEmail');
+      const passEl = document.getElementById('resetNewPassword');
+      const confirmEl = document.getElementById('resetConfirmPassword');
+      const submitBtn = e.target.querySelector('button[type="submit"]');
+
+      setButtonBusy(submitBtn, true);
+      const res = await Auth.resetPassword({
+        email: emailEl.value,
+        newPassword: passEl.value,
+        confirmPassword: confirmEl.value
+      });
+      setButtonBusy(submitBtn, false);
+
+      if (!res.ok) {
+        Sound?.play('warning');
+        const fieldMap = {
+          email: emailEl,
+          password: passEl,
+          confirmPassword: confirmEl
+        };
+        showAuthAlert('resetErrorBox', res.error, 'error', fieldMap[res.field] || null);
+        return;
+      }
+
+      const updatedEmail = emailEl.value.trim();
+      e.target.reset();
+      switchAuthMode('login');
+      const loginEmailEl = document.getElementById('loginEmail');
+      if (loginEmailEl) loginEmailEl.value = updatedEmail;
+      showAuthAlert('loginErrorBox', 'Password updated successfully. Sign in with your new password.', 'success');
+      Sound?.play('success');
+      UI.toast('Password Reset', 'Your password has been updated.', 'success', true);
+    });
+  }
+
+  function handleSignOut() {
+    document.getElementById('profileDropdown')?.classList.remove('open');
+    UI.confirm({
+      title: 'Sign Out of FleetPulse',
+      message: 'End your current operator session? Your fleet data and preferences remain safely saved.',
+      confirmLabel: 'Sign Out',
+      onConfirm: async () => {
+        try {
+          if (window.firebase?.apps?.length && window.firebase?.auth) {
+            await window.firebase.auth().signOut();
+          }
+        } catch (err) {
+          // Ignore Firebase client sign-out error
+        }
+        await Auth?.logout();
+        syncAuthState();
+        Sound?.play('nav');
+        UI.toast('Signed Out', 'You have been securely signed out.', 'info', true);
+      }
+    });
+  }
 
   function renderAll() {
     renderHeaderProfile();
@@ -141,7 +761,7 @@
       history.replaceState(null, '', `#${view}`);
     }
 
-    if (view === 'livemap') {
+    if (view === 'livemap' && Auth?.isAuthenticated()) {
       window.FleetLiveMap?.render();
       window.FleetLiveMap?.startSimulation();
     } else {
@@ -178,15 +798,25 @@
     if (lightTag) lightTag.style.display = isDark ? 'none' : 'inline-flex';
     if (darkTag) darkTag.style.display = isDark ? 'inline-flex' : 'none';
 
+    const themeIconMarkup = isDark
+      ? '<circle cx="12" cy="12" r="5"></circle><line x1="12" y1="1" x2="12" y2="3"></line><line x1="12" y1="21" x2="12" y2="23"></line><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"></line><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"></line><line x1="1" y1="12" x2="3" y2="12"></line><line x1="21" y1="12" x2="23" y2="12"></line><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"></line><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"></line>'
+      : '<path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>';
+
     const quickIcon = document.getElementById('quickThemeIcon');
-    if (quickIcon) {
-      quickIcon.innerHTML = isDark
-        ? '<circle cx="12" cy="12" r="5"></circle><line x1="12" y1="1" x2="12" y2="3"></line><line x1="12" y1="21" x2="12" y2="23"></line><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"></line><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"></line><line x1="1" y1="12" x2="3" y2="12"></line><line x1="21" y1="12" x2="23" y2="12"></line><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"></line><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"></line>'
-        : '<path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>';
+    if (quickIcon) quickIcon.innerHTML = themeIconMarkup;
+    const authIcon = document.getElementById('authThemeIcon');
+    if (authIcon) authIcon.innerHTML = themeIconMarkup;
+
+    if (window.google?.accounts?.id && Auth?.getGoogleConfig) {
+      const cfg = Auth.getGoogleConfig();
+      if (cfg.googleOAuthConfigured && cfg.googleClientId) {
+        renderGoogleButtons(cfg.googleClientId);
+      }
     }
 
     // Redraw visible charts to match new CSS variables
     requestAnimationFrame(() => renderActiveCharts());
+    window.FleetLiveMap?.syncTheme?.();
   }
 
   function setThemeWithFeedback(theme) {
@@ -221,6 +851,7 @@
     if (!input || !resultsBox) return;
 
     document.addEventListener('keydown', (e) => {
+      if (!Auth?.isAuthenticated()) return;
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         input.focus();
@@ -385,6 +1016,16 @@
       navigateTo('settings');
     });
 
+    document.getElementById('signOutBtn')?.addEventListener('click', handleSignOut);
+    document.getElementById('settingsSignOutBtn')?.addEventListener('click', handleSignOut);
+    document.getElementById('settingsEditProfileBtn')?.addEventListener('click', () => {
+      const { profile } = Store.getState();
+      document.getElementById('profName').value = profile.name;
+      document.getElementById('profRole').value = profile.role;
+      document.getElementById('profEmail').value = profile.email;
+      UI.openModal('profileModalBackdrop');
+    });
+
     document.addEventListener('click', () => {
       notifDropdown?.classList.remove('open');
       profileDropdown?.classList.remove('open');
@@ -402,6 +1043,13 @@
     document.getElementById('headerUserRole').textContent = profile.role;
     document.getElementById('dropdownUserName').textContent = profile.name;
     document.getElementById('dropdownUserEmail').textContent = profile.email;
+
+    const settingsAvatar = document.getElementById('settingsUserAvatar');
+    const settingsName = document.getElementById('settingsUserName');
+    const settingsMeta = document.getElementById('settingsUserMeta');
+    if (settingsAvatar) settingsAvatar.textContent = initials;
+    if (settingsName) settingsName.textContent = profile.name;
+    if (settingsMeta) settingsMeta.textContent = `${profile.role} • ${profile.email}`;
   }
 
   function renderNotifications() {
@@ -731,7 +1379,7 @@
                   <div class="driver-avatar">${UI.initials(d.name)}</div>
                   <div class="driver-meta">
                     <h3>${UI.escapeHtml(d.name)}</h3>
-                    <p>${UI.escapeHtml(d.phone)}</p>
+                    <p>${UI.escapeHtml(d.phone)}${d.email ? ` • ${UI.escapeHtml(d.email)}` : ''}</p>
                   </div>
                 </div>
                 ${UI.statusBadge(d.availability)}
@@ -760,9 +1408,10 @@
                 <button class="btn btn-secondary btn-sm" data-assign-driver="${d.id}" type="button">
                   ${veh ? 'Reassign Vehicle' : 'Assign Vehicle'}
                 </button>
-                <div style="display:flex; gap:4px;">
-                  <button class="action-icon-btn" data-edit-driver="${d.id}" title="Edit driver" aria-label="Edit driver">
-                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path></svg>
+                <div style="display:flex; align-items:center; gap:6px;">
+                  <button class="btn btn-secondary btn-sm" data-edit-driver="${d.id}" type="button" title="Edit driver details">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path></svg>
+                    Edit Details
                   </button>
                   <button class="action-icon-btn danger" data-delete-driver="${d.id}" title="Delete driver" aria-label="Delete driver">
                     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>
@@ -1232,13 +1881,22 @@
     document.getElementById('driverForm')?.addEventListener('submit', (e) => {
       e.preventDefault();
       const editId = document.getElementById('driverEditId').value || null;
+      const safetyVal = Math.max(0, Math.min(100, Number(document.getElementById('drvSafetyScore').value ?? 100)));
+      const tripsVal = Math.max(0, Number(document.getElementById('drvTripsCompleted').value || 0));
+      const notesVal = document.getElementById('drvNotes').value.trim();
       const payload = {
         name: document.getElementById('drvName').value.trim(),
         phone: document.getElementById('drvPhone').value.trim(),
+        email: document.getElementById('drvEmail').value.trim(),
         license: document.getElementById('drvLicense').value.trim().toUpperCase(),
         availability: document.getElementById('drvAvailability').value,
-        assignedVehicleId: document.getElementById('drvVehicle').value || null
+        assignedVehicleId: document.getElementById('drvVehicle').value || null,
+        safetyScore: Number.isNaN(safetyVal) ? 100 : safetyVal,
+        tripsCompleted: Number.isNaN(tripsVal) ? 0 : tripsVal
       };
+      if (notesVal) {
+        payload.lastActivity = notesVal;
+      }
       Store.saveDriver(payload, editId);
       UI.closeModal('driverModalBackdrop');
       renderAll();
@@ -1292,13 +1950,24 @@
     });
 
     // Profile Form Submit
-    document.getElementById('profileForm')?.addEventListener('submit', (e) => {
+    document.getElementById('profileForm')?.addEventListener('submit', async (e) => {
       e.preventDefault();
-      Store.updateProfile({
+      const updated = {
         name: document.getElementById('profName').value.trim(),
         role: document.getElementById('profRole').value.trim(),
         email: document.getElementById('profEmail').value.trim()
-      });
+      };
+      const submitBtn = e.target.querySelector('button[type="submit"]');
+      if (Auth?.isAuthenticated()) {
+        setButtonBusy(submitBtn, true);
+        const authRes = await Auth.updateCurrentUserProfile(updated);
+        setButtonBusy(submitBtn, false);
+        if (!authRes.ok) {
+          UI.toast('Profile Update Failed', authRes.error, 'danger');
+          return;
+        }
+      }
+      Store.updateProfile(updated);
       UI.closeModal('profileModalBackdrop');
       renderHeaderProfile();
       UI.toast('Profile Updated', 'Account details saved.', 'success');
@@ -1343,20 +2012,26 @@
     const form = document.getElementById('driverForm');
     form.reset();
     document.getElementById('driverEditId').value = editId || '';
-    document.getElementById('driverModalTitle').textContent = editId ? 'Edit Driver' : 'Add Driver';
+    document.getElementById('driverModalTitle').textContent = editId ? 'Edit Driver Details' : 'Add Driver';
 
     const vehSelect = document.getElementById('drvVehicle');
     if (editId) {
       const d = Store.getState().drivers.find((item) => item.id === editId);
       populateVehicleOptions(vehSelect, true, d?.assignedVehicleId || '');
       if (d) {
-        document.getElementById('drvName').value = d.name;
-        document.getElementById('drvPhone').value = d.phone;
-        document.getElementById('drvLicense').value = d.license;
-        document.getElementById('drvAvailability').value = d.availability;
+        document.getElementById('drvName').value = d.name || '';
+        document.getElementById('drvPhone').value = d.phone || '';
+        document.getElementById('drvEmail').value = d.email || '';
+        document.getElementById('drvLicense').value = d.license || '';
+        document.getElementById('drvAvailability').value = d.availability || 'Available';
+        document.getElementById('drvSafetyScore').value = d.safetyScore ?? 100;
+        document.getElementById('drvTripsCompleted').value = d.tripsCompleted ?? 0;
+        document.getElementById('drvNotes').value = d.lastActivity || '';
       }
     } else {
       populateVehicleOptions(vehSelect, true, '');
+      document.getElementById('drvSafetyScore').value = 100;
+      document.getElementById('drvTripsCompleted').value = 0;
     }
     UI.openModal('driverModalBackdrop');
   }

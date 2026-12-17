@@ -4,6 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>FleetPulse — Smart Vehicle Management System</title>
+  <link rel="icon" type="image/svg+xml" href="assets/logo.svg" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
@@ -12,15 +13,324 @@
       try {
         var savedTheme = localStorage.getItem('fleetpulse_theme') || 'light';
         document.documentElement.setAttribute('data-theme', savedTheme);
+        var hasSession = !!(localStorage.getItem('fleetpulse_session_v1') || sessionStorage.getItem('fleetpulse_session_v1'));
+        document.documentElement.setAttribute('data-auth', hasSession ? 'authenticated' : 'guest');
       } catch (e) {
         document.documentElement.setAttribute('data-theme', 'light');
+        document.documentElement.setAttribute('data-auth', 'guest');
       }
     })();
   </script>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" />
   <link rel="stylesheet" href="css/variables.css" />
   <link rel="stylesheet" href="css/styles.css" />
 </head>
 <body>
+  <!-- ======================================================================
+       AUTHENTICATION SCREEN (LOGIN / SIGN UP / PASSWORD RESET)
+       ====================================================================== -->
+  <section class="auth-screen" id="authScreen" aria-label="FleetPulse Authentication">
+    <button class="icon-btn auth-theme-toggle" id="authThemeBtn" type="button" title="Toggle Dark Mode" aria-label="Toggle Dark Mode">
+      <svg id="authThemeIcon" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>
+      </svg>
+    </button>
+
+    <div class="auth-layout">
+      <!-- Left Brand & Telemetry Showcase -->
+      <div class="auth-showcase">
+        <div class="auth-showcase-bg" aria-hidden="true"></div>
+        <div class="auth-showcase-content">
+          <div class="auth-brand">
+            <div class="auth-brand-logo" aria-hidden="true">
+              <img src="assets/logo.svg" alt="FleetPulse Logo" class="brand-logo-img" />
+            </div>
+            <div>
+              <div class="auth-brand-name">FleetPulse</div>
+              <div class="auth-brand-tag">Smart Vehicle Management System</div>
+            </div>
+          </div>
+
+          <h1 class="auth-hero-title">Command your fleet from one intelligent workspace.</h1>
+          <p class="auth-hero-subtitle">
+            Monitor live GPS corridors, manage vehicles &amp; drivers, prevent overdue servicing, and track fuel efficiency in real time.
+          </p>
+
+          <div class="auth-feature-list">
+            <div class="auth-feature-item">
+              <div class="auth-feature-icon">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="1 6 1 22 8 18 16 22 23 18 23 2 16 6 8 2 1 6"></polygon><line x1="8" y1="2" x2="8" y2="18"></line><line x1="16" y1="6" x2="16" y2="22"></line></svg>
+              </div>
+              <div>
+                <h3>Live Highway Telemetry</h3>
+                <p>Track NH-48, NH-44 &amp; regional dispatches with instant ETA and speed updates.</p>
+              </div>
+            </div>
+
+            <div class="auth-feature-item">
+              <div class="auth-feature-icon">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"></path></svg>
+              </div>
+              <div>
+                <h3>Proactive Maintenance</h3>
+                <p>Automated service lead alerts, bay scheduling, and low-fuel warnings.</p>
+              </div>
+            </div>
+
+            <div class="auth-feature-item">
+              <div class="auth-feature-icon">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="20" x2="18" y2="10"></line><line x1="12" y1="20" x2="12" y2="4"></line><line x1="6" y1="20" x2="6" y2="14"></line></svg>
+              </div>
+              <div>
+                <h3>Operations Analytics</h3>
+                <p>Exportable fleet mileage, fuel consumption, and expense breakdowns.</p>
+              </div>
+            </div>
+          </div>
+
+          <div class="auth-showcase-footer">
+            <span class="pulse-dot"></span>
+            <span>Telemetry Gateway Ready • Encrypted Session Storage</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Right Authentication Card -->
+      <div class="auth-panel">
+        <div class="auth-card">
+          <!-- Mode Switch Tabs -->
+          <div class="auth-tabs" id="authTabs" role="tablist" aria-label="Authentication mode">
+            <button type="button" class="auth-tab active" id="authTabLogin" data-auth-mode="login" role="tab" aria-selected="true">Sign In</button>
+            <button type="button" class="auth-tab" id="authTabSignup" data-auth-mode="signup" role="tab" aria-selected="false">Sign Up</button>
+          </div>
+
+          <!-- SIGN IN FORM -->
+          <form class="auth-form active" id="loginForm" novalidate>
+            <div class="auth-card-header">
+              <h2>Welcome back</h2>
+              <p>Sign in to access the FleetPulse Command Center</p>
+            </div>
+
+            <div class="auth-alert" id="loginErrorBox" role="alert"></div>
+
+            <div class="form-group">
+              <label class="form-label" for="loginEmail">Work Email</label>
+              <div class="auth-input-wrap">
+                <span class="auth-input-icon" aria-hidden="true">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"></path><polyline points="22,6 12,13 2,6"></polyline></svg>
+                </span>
+                <input type="email" class="input" id="loginEmail" placeholder="name@fleetpulse.in" autocomplete="email" required />
+              </div>
+            </div>
+
+            <div class="form-group">
+              <label class="form-label" for="loginPassword">Password</label>
+              <div class="auth-input-wrap">
+                <span class="auth-input-icon" aria-hidden="true">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg>
+                </span>
+                <input type="password" class="input auth-password-input" id="loginPassword" placeholder="Enter your password" autocomplete="current-password" required />
+                <button type="button" class="password-toggle" data-toggle-pw="loginPassword" aria-label="Show password">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>
+                </button>
+              </div>
+            </div>
+
+            <div class="auth-row-between">
+              <label class="auth-checkbox">
+                <input type="checkbox" id="loginRemember" checked />
+                <span>Keep me signed in</span>
+              </label>
+              <button type="button" class="auth-link-btn" id="showResetBtn">Forgot password?</button>
+            </div>
+
+            <button type="submit" class="btn btn-primary auth-submit-btn">
+              <span>Sign In to FleetPulse</span>
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="5" y1="12" x2="19" y2="12"></line><polyline points="12 5 19 12 12 19"></polyline></svg>
+            </button>
+
+            <div class="auth-divider"><span>or</span></div>
+
+            <div class="google-auth-slot">
+              <button type="button" class="btn btn-google auth-submit-btn" id="loginGoogleBtn">
+                <svg class="google-g-icon" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
+                  <path fill="#4285F4" d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17z"></path>
+                  <path fill="#34A853" d="M12 24c3.3 0 6.08-1.09 8.1-2.96l-3.88-3.05c-1.09.73-2.49 1.16-4.22 1.16-3.24 0-5.99-2.19-6.97-5.14H1.03v3.14C3.05 21.17 7.21 24 12 24z"></path>
+                  <path fill="#FBBC05" d="M5.03 14.01c-.25-.73-.39-1.51-.39-2.31s.14-1.58.39-2.31V6.25H1.03C.37 7.56 0 9.04 0 11.7s.37 4.14 1.03 5.45l4-3.14z"></path>
+                  <path fill="#EA4335" d="M12 4.75c1.8 0 3.41.62 4.68 1.83l3.51-3.51C18.07 1.19 15.3 0 12 0 7.21 0 3.05 2.83 1.03 6.95l4 3.14c.98-2.95 3.73-5.34 6.97-5.34z"></path>
+                </svg>
+                <span>Continue with Google</span>
+              </button>
+              <div class="gsi-btn-container" id="gsiLoginContainer"></div>
+            </div>
+
+            <div class="demo-credentials-box">
+              <div class="demo-cred-info">
+                <div class="demo-cred-title">Demo Fleet Account</div>
+                <div class="demo-cred-meta"><code>rohan.deshmukh@fleetpulse.in</code> • <code>Fleet@2026</code></div>
+              </div>
+              <button type="button" class="btn btn-secondary btn-sm" id="demoLoginBtn">Use Demo</button>
+            </div>
+
+            <p class="auth-switch-hint">
+              Don’t have an account?
+              <button type="button" class="auth-link-btn" data-auth-mode="signup">Create one now</button>
+            </p>
+          </form>
+
+          <!-- SIGN UP FORM -->
+          <form class="auth-form" id="signupForm" novalidate>
+            <div class="auth-card-header">
+              <h2>Create your account</h2>
+              <p>Onboard to FleetPulse &amp; start managing fleet operations</p>
+            </div>
+
+            <div class="auth-alert" id="signupErrorBox" role="alert"></div>
+
+            <div class="auth-form-grid">
+              <div class="form-group">
+                <label class="form-label" for="signupName">Full Name *</label>
+                <input type="text" class="input" id="signupName" placeholder="e.g. Priya Sharma" autocomplete="name" required />
+              </div>
+              <div class="form-group">
+                <label class="form-label" for="signupRole">Role / Title *</label>
+                <select class="select" id="signupRole" required>
+                  <option value="Fleet Operations Lead">Fleet Operations Lead</option>
+                  <option value="Dispatch Manager">Dispatch Manager</option>
+                  <option value="Maintenance Supervisor">Maintenance Supervisor</option>
+                  <option value="Logistics Coordinator">Logistics Coordinator</option>
+                  <option value="Fleet Administrator">Fleet Administrator</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="form-group">
+              <label class="form-label" for="signupEmail">Work Email *</label>
+              <div class="auth-input-wrap">
+                <span class="auth-input-icon" aria-hidden="true">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"></path><polyline points="22,6 12,13 2,6"></polyline></svg>
+                </span>
+                <input type="email" class="input" id="signupEmail" placeholder="priya.sharma@company.in" autocomplete="email" required />
+              </div>
+            </div>
+
+            <div class="form-group">
+              <label class="form-label" for="signupPassword">Password *</label>
+              <div class="auth-input-wrap">
+                <span class="auth-input-icon" aria-hidden="true">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg>
+                </span>
+                <input type="password" class="input auth-password-input" id="signupPassword" placeholder="Minimum 6 characters" autocomplete="new-password" required />
+                <button type="button" class="password-toggle" data-toggle-pw="signupPassword" aria-label="Show password">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>
+                </button>
+              </div>
+              <div class="pw-strength-wrap" id="signupStrengthWrap">
+                <div class="pw-strength-track">
+                  <div class="pw-strength-bar" id="signupStrengthBar"></div>
+                </div>
+                <span class="pw-strength-label" id="signupStrengthText">Enter a password</span>
+              </div>
+            </div>
+
+            <div class="form-group">
+              <label class="form-label" for="signupConfirmPassword">Confirm Password *</label>
+              <div class="auth-input-wrap">
+                <span class="auth-input-icon" aria-hidden="true">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path></svg>
+                </span>
+                <input type="password" class="input auth-password-input" id="signupConfirmPassword" placeholder="Re-enter your password" autocomplete="new-password" required />
+                <button type="button" class="password-toggle" data-toggle-pw="signupConfirmPassword" aria-label="Show password">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>
+                </button>
+              </div>
+            </div>
+
+            <label class="auth-checkbox">
+              <input type="checkbox" id="signupTerms" required />
+              <span>I agree to FleetPulse operations &amp; telemetry access policies</span>
+            </label>
+
+            <button type="submit" class="btn btn-primary auth-submit-btn">
+              <span>Create FleetPulse Account</span>
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="5" y1="12" x2="19" y2="12"></line><polyline points="12 5 19 12 12 19"></polyline></svg>
+            </button>
+
+            <div class="auth-divider"><span>or</span></div>
+
+            <div class="google-auth-slot">
+              <button type="button" class="btn btn-google auth-submit-btn" id="signupGoogleBtn">
+                <svg class="google-g-icon" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
+                  <path fill="#4285F4" d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17z"></path>
+                  <path fill="#34A853" d="M12 24c3.3 0 6.08-1.09 8.1-2.96l-3.88-3.05c-1.09.73-2.49 1.16-4.22 1.16-3.24 0-5.99-2.19-6.97-5.14H1.03v3.14C3.05 21.17 7.21 24 12 24z"></path>
+                  <path fill="#FBBC05" d="M5.03 14.01c-.25-.73-.39-1.51-.39-2.31s.14-1.58.39-2.31V6.25H1.03C.37 7.56 0 9.04 0 11.7s.37 4.14 1.03 5.45l4-3.14z"></path>
+                  <path fill="#EA4335" d="M12 4.75c1.8 0 3.41.62 4.68 1.83l3.51-3.51C18.07 1.19 15.3 0 12 0 7.21 0 3.05 2.83 1.03 6.95l4 3.14c.98-2.95 3.73-5.34 6.97-5.34z"></path>
+                </svg>
+                <span>Sign up with Google</span>
+              </button>
+              <div class="gsi-btn-container" id="gsiSignupContainer"></div>
+            </div>
+
+            <p class="auth-switch-hint">
+              Already have an account?
+              <button type="button" class="auth-link-btn" data-auth-mode="login">Sign in</button>
+            </p>
+          </form>
+
+          <!-- PASSWORD RESET FORM -->
+          <form class="auth-form" id="resetForm" novalidate>
+            <div class="auth-card-header">
+              <h2>Reset password</h2>
+              <p>Enter your registered work email and choose a new password</p>
+            </div>
+
+            <div class="auth-alert" id="resetErrorBox" role="alert"></div>
+
+            <div class="form-group">
+              <label class="form-label" for="resetEmail">Registered Email *</label>
+              <div class="auth-input-wrap">
+                <span class="auth-input-icon" aria-hidden="true">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"></path><polyline points="22,6 12,13 2,6"></polyline></svg>
+                </span>
+                <input type="email" class="input" id="resetEmail" placeholder="name@fleetpulse.in" autocomplete="email" required />
+              </div>
+            </div>
+
+            <div class="form-group">
+              <label class="form-label" for="resetNewPassword">New Password *</label>
+              <div class="auth-input-wrap">
+                <span class="auth-input-icon" aria-hidden="true">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg>
+                </span>
+                <input type="password" class="input auth-password-input" id="resetNewPassword" placeholder="Minimum 6 characters" autocomplete="new-password" required />
+                <button type="button" class="password-toggle" data-toggle-pw="resetNewPassword" aria-label="Show password">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>
+                </button>
+              </div>
+            </div>
+
+            <div class="form-group">
+              <label class="form-label" for="resetConfirmPassword">Confirm New Password *</label>
+              <div class="auth-input-wrap">
+                <span class="auth-input-icon" aria-hidden="true">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path></svg>
+                </span>
+                <input type="password" class="input auth-password-input" id="resetConfirmPassword" placeholder="Re-enter new password" autocomplete="new-password" required />
+                <button type="button" class="password-toggle" data-toggle-pw="resetConfirmPassword" aria-label="Show password">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>
+                </button>
+              </div>
+            </div>
+
+            <button type="submit" class="btn btn-primary auth-submit-btn">Update Password</button>
+            <button type="button" class="btn btn-secondary auth-submit-btn" id="backToLoginBtn">Back to Sign In</button>
+          </form>
+        </div>
+      </div>
+    </div>
+  </section>
+
   <div class="app-shell" id="appShell">
     <!-- Mobile Sidebar Overlay -->
     <div class="sidebar-overlay" id="sidebarOverlay"></div>
@@ -30,11 +340,7 @@
       <div class="sidebar-header">
         <a href="#dashboard" class="brand" data-nav="dashboard">
           <div class="brand-logo" aria-hidden="true">
-            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M14 16H9m10 0h3v-3.15a1 1 0 0 0-.84-.99L16 11l-2.7-3.6a1 1 0 0 0-.8-.4H5.24a2 2 0 0 0-1.8 1.1l-.8 1.63A6 6 0 0 0 2 12.42V16h2" />
-              <circle cx="6.5" cy="16.5" r="2.5" />
-              <circle cx="16.5" cy="16.5" r="2.5" />
-            </svg>
+            <img src="assets/logo.svg" alt="FleetPulse Logo" class="brand-logo-img" />
           </div>
           <div class="brand-text">
             <span class="brand-name">FleetPulse</span>
@@ -230,6 +536,11 @@
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg>
                 Appearance &amp; Settings
               </button>
+              <div class="profile-menu-divider"></div>
+              <button class="profile-menu-item danger" id="signOutBtn" type="button">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path><polyline points="16 17 21 12 16 7"></polyline><line x1="21" y1="12" x2="9" y2="12"></line></svg>
+                Sign Out
+              </button>
             </div>
           </div>
         </div>
@@ -342,6 +653,20 @@
               <p>Track active units across Indian highway corridors, inspect live telemetry, and monitor ETAs.</p>
             </div>
             <div class="view-header-actions">
+              <div class="map-mode-switch" id="mapModeSwitch" role="tablist" aria-label="Map Engine">
+                <button type="button" class="map-mode-btn active" data-map-mode="3d" role="tab" aria-selected="true">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 2L2 7l10 5 10-5-10-5z"></path><path d="M2 17l10 5 10-5"></path><path d="M2 12l10 5 10-5"></path></svg>
+                  3D Map
+                </button>
+                <button type="button" class="map-mode-btn" data-map-mode="street" role="tab" aria-selected="false">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"></path><circle cx="12" cy="10" r="3"></circle></svg>
+                  Street Map
+                </button>
+                <button type="button" class="map-mode-btn" data-map-mode="corridor" role="tab" aria-selected="false">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polygon points="1 6 1 22 8 18 16 22 23 18 23 2 16 6 8 2 1 6"></polygon></svg>
+                  Corridor Map
+                </button>
+              </div>
               <select class="select filter-select" id="liveMapStatusFilter" aria-label="Filter map vehicles">
                 <option value="all">All Vehicles</option>
                 <option value="Active">Active Only</option>
@@ -354,7 +679,45 @@
 
           <div class="livemap-layout">
             <div class="card map-card">
-              <div class="map-stage" id="liveMapStage">
+              <div class="map-stage" id="liveMapStage" data-map-engine="3d">
+                <!-- Interactive 2D Street / Satellite Map Engine Surface (Leaflet) -->
+                <div class="street-map-host" id="streetMapHost">
+                  <div class="map-overlay-toolbar" id="streetMapToolbar">
+                    <button type="button" class="map-layer-pill active" id="smapTypeRoadBtn">Street</button>
+                    <button type="button" class="map-layer-pill" id="smapTypeSatBtn">Satellite</button>
+                    <button type="button" class="map-layer-pill" id="smapFitAllBtn">Fit Fleet</button>
+                    <button type="button" class="map-layer-pill" id="smapLocateMeBtn">My Location</button>
+                  </div>
+                  <div class="street-map-canvas" id="leafletMapCanvas"></div>
+                  <div class="map-legend fleet-map-legend">
+                    <span class="legend-item"><span class="legend-dot active"></span> Active</span>
+                    <span class="legend-item"><span class="legend-dot idle"></span> Idle</span>
+                    <span class="legend-item"><span class="legend-dot maintenance"></span> Maintenance</span>
+                    <span class="legend-item"><span class="legend-dot user-loc"></span> My Location</span>
+                  </div>
+                </div>
+
+                <!-- 3D Map Engine Surface (MapLibre GL with 3D Buildings & Live Location) -->
+                <div class="map3d-host" id="map3dHost">
+                  <div class="map-overlay-toolbar" id="map3dToolbar">
+                    <button type="button" class="map-layer-pill active" id="map3dTiltBtn">3D Tilt 58°</button>
+                    <button type="button" class="map-layer-pill" id="map3dOrbitBtn">Auto Orbit</button>
+                    <button type="button" class="map-layer-pill" id="map3dFitAllBtn">Fit Fleet</button>
+                    <button type="button" class="map-layer-pill" id="map3dLocateMeBtn">My Location</button>
+                  </div>
+                  <div class="street-map-canvas" id="map3dCanvas"></div>
+                  <div class="map3d-location-pill" id="map3dLocationInfo">
+                    <span class="map3d-loc-title">India Fleet Network</span>
+                    <span class="map3d-loc-coords">Select a vehicle or click My Location</span>
+                  </div>
+                  <div class="map-legend fleet-map-legend">
+                    <span class="legend-item"><span class="legend-dot active"></span> Active</span>
+                    <span class="legend-item"><span class="legend-dot idle"></span> Idle</span>
+                    <span class="legend-item"><span class="legend-dot maintenance"></span> Maintenance</span>
+                    <span class="legend-item"><span class="legend-dot user-loc"></span> My Location</span>
+                  </div>
+                </div>
+
                 <div class="map-status-chip">
                   <span class="pulse-dot"></span>
                   <span id="liveMapChipText">Live GPS Telemetry • Updating</span>
@@ -779,6 +1142,31 @@
                 </form>
               </div>
             </div>
+
+            <!-- Account & Session Card -->
+            <div class="card settings-account-card">
+              <div class="card-header">
+                <div>
+                  <h3 class="card-title">Account &amp; Session</h3>
+                  <span class="card-subtitle">Active FleetPulse operator credentials and sign-out control</span>
+                </div>
+              </div>
+              <div class="card-body">
+                <div class="setting-session-row">
+                  <div class="setting-session-user">
+                    <div class="avatar" id="settingsUserAvatar">RD</div>
+                    <div>
+                      <h4 id="settingsUserName">Rohan Deshmukh</h4>
+                      <p id="settingsUserMeta">Fleet Operations Lead • rohan.deshmukh@fleetpulse.in</p>
+                    </div>
+                  </div>
+                  <div class="setting-session-actions">
+                    <button type="button" class="btn btn-secondary" id="settingsEditProfileBtn">Edit Profile</button>
+                    <button type="button" class="btn btn-danger" id="settingsSignOutBtn">Sign Out</button>
+                  </div>
+                </div>
+              </div>
+            </div>
           </div>
         </section>
       </main>
@@ -871,6 +1259,10 @@
               <input type="tel" class="input" id="drvPhone" placeholder="e.g. +91 98220 45128" required />
             </div>
             <div class="form-group">
+              <label class="form-label" for="drvEmail">Email Address</label>
+              <input type="email" class="input" id="drvEmail" placeholder="e.g. rajesh.k@fleetpulse.in" />
+            </div>
+            <div class="form-group">
               <label class="form-label" for="drvLicense">License Number *</label>
               <input type="text" class="input" id="drvLicense" placeholder="e.g. MH12 20180041920" required />
             </div>
@@ -882,11 +1274,23 @@
                 <option value="Off Duty">Off Duty</option>
               </select>
             </div>
-            <div class="form-group full">
+            <div class="form-group">
               <label class="form-label" for="drvVehicle">Assigned Vehicle</label>
               <select class="select" id="drvVehicle">
                 <option value="">Unassigned</option>
               </select>
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="drvSafetyScore">Safety Score (%)</label>
+              <input type="number" class="input" id="drvSafetyScore" min="0" max="100" value="100" />
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="drvTripsCompleted">Trips Completed</label>
+              <input type="number" class="input" id="drvTripsCompleted" min="0" value="0" />
+            </div>
+            <div class="form-group full">
+              <label class="form-label" for="drvNotes">Status / Activity Note</label>
+              <input type="text" class="input" id="drvNotes" placeholder="e.g. Pre-trip safety & tyre inspection passed" />
             </div>
           </div>
         </div>
@@ -1067,6 +1471,64 @@
     </div>
   </div>
 
+  <!-- Firebase Google Sign-In Setup Modal (shown when Firebase is not yet configured) -->
+  <div class="modal-backdrop" id="googleSetupModalBackdrop" role="dialog" aria-modal="true" aria-labelledby="googleSetupModalTitle">
+    <div class="modal">
+      <div class="modal-header">
+        <div class="google-modal-brand">
+          <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true">
+            <path fill="#4285F4" d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17z"></path>
+            <path fill="#34A853" d="M12 24c3.3 0 6.08-1.09 8.1-2.96l-3.88-3.05c-1.09.73-2.49 1.16-4.22 1.16-3.24 0-5.99-2.19-6.97-5.14H1.03v3.14C3.05 21.17 7.21 24 12 24z"></path>
+            <path fill="#FBBC05" d="M5.03 14.01c-.25-.73-.39-1.51-.39-2.31s.14-1.58.39-2.31V6.25H1.03C.37 7.56 0 9.04 0 11.7s.37 4.14 1.03 5.45l4-3.14z"></path>
+            <path fill="#EA4335" d="M12 4.75c1.8 0 3.41.62 4.68 1.83l3.51-3.51C18.07 1.19 15.3 0 12 0 7.21 0 3.05 2.83 1.03 6.95l4 3.14c.98-2.95 3.73-5.34 6.97-5.34z"></path>
+          </svg>
+          <h3 class="modal-title" id="googleSetupModalTitle">Connect Firebase Google Sign-In</h3>
+        </div>
+        <button class="modal-close" data-close-modal="googleSetupModalBackdrop" type="button" aria-label="Close">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+        </button>
+      </div>
+      <div class="modal-body">
+        <p class="google-modal-hint">
+          Connect your Firebase project to enable the official Google account chooser popup with server-side Firebase ID token verification.
+        </p>
+
+        <ol class="google-setup-steps">
+          <li>In <a href="https://console.firebase.google.com/" target="_blank" rel="noopener noreferrer" class="auth-link-btn">Firebase Console</a>, go to <strong>Authentication → Sign-in method</strong> and enable <strong>Google</strong>.</li>
+          <li>Under <strong>Authentication → Settings → Authorized domains</strong>, ensure <code id="googleOriginCode">localhost</code> is listed.</li>
+          <li>Paste your <code>firebaseConfig</code> snippet below (or fill the fields manually) to save to <code>.env</code>:</li>
+        </ol>
+
+        <form id="googleSetupForm" class="google-custom-form">
+          <div class="auth-alert" id="googleSetupErrorBox" role="alert"></div>
+          <div class="form-group">
+            <label class="form-label" for="fbSnippetInput">Quick Paste (Optional <code>firebaseConfig</code> snippet)</label>
+            <textarea class="textarea" id="fbSnippetInput" rows="3" placeholder="Paste const firebaseConfig = { apiKey: '...', authDomain: '...', projectId: '...', appId: '...' };"></textarea>
+          </div>
+          <div class="form-grid">
+            <div class="form-group">
+              <label class="form-label" for="fbApiKey">API Key *</label>
+              <input type="text" class="input" id="fbApiKey" placeholder="AIzaSy..." required />
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="fbAuthDomain">Auth Domain *</label>
+              <input type="text" class="input" id="fbAuthDomain" placeholder="your-app.firebaseapp.com" required />
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="fbProjectId">Project ID *</label>
+              <input type="text" class="input" id="fbProjectId" placeholder="your-app-id" required />
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="fbAppId">App ID (optional)</label>
+              <input type="text" class="input" id="fbAppId" placeholder="1:123456:web:abcdef" />
+            </div>
+          </div>
+          <button type="submit" class="btn btn-primary auth-submit-btn">Save &amp; Launch Google Sign-In</button>
+        </form>
+      </div>
+    </div>
+  </div>
+
   <!-- Confirmation Dialog Modal -->
   <div class="modal-backdrop" id="confirmModalBackdrop" role="alertdialog" aria-modal="true" aria-labelledby="confirmTitle">
     <div class="modal modal-sm">
@@ -1094,6 +1556,7 @@
   <div class="toast-container" id="toastContainer"></div>
 
   <script src="js/sound.js"></script>
+  <script src="js/auth.js"></script>
   <script src="js/store.js"></script>
   <script src="js/ui.js"></script>
   <script src="js/charts.js"></script>

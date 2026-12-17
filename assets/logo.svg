@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <defs>
+    <linearGradient id="fpGrad" x1="6" y1="6" x2="58" y2="58" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1e40af" />
+      <stop offset="52%" stop-color="#2563eb" />
+      <stop offset="100%" stop-color="#0ea5e9" />
+    </linearGradient>
+    <linearGradient id="fpSheen" x1="10" y1="8" x2="46" y2="44" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.32" />
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0" />
+    </linearGradient>
+  </defs>
+  <rect x="4" y="4" width="56" height="56" rx="15" fill="url(#fpGrad)" />
+  <rect x="4.75" y="4.75" width="54.5" height="54.5" rx="14.25" stroke="url(#fpSheen)" stroke-width="1.5" />
+  <!-- Stylized Route / Fleet Shield -->
+  <path d="M16 39.5V27.5C16 24.46 18.46 22 21.5 22H36.8C38.62 22 40.32 22.9 41.34 24.4L46.5 32C47.48 33.44 48 35.14 48 36.88V39.5C48 40.88 46.88 42 45.5 42H43.5" stroke="#ffffff" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" />
+  <!-- Telemetry Pulse Line -->
+  <path d="M12 33H20.5L24.5 25.5L29.5 39.5L34 29.5L37.5 33H47" stroke="#bae6fd" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" />
+  <!-- Wheels -->
+  <circle cx="22.5" cy="43" r="4.2" fill="#0f172a" stroke="#ffffff" stroke-width="2.4" />
+  <circle cx="40.5" cy="43" r="4.2" fill="#0f172a" stroke="#ffffff" stroke-width="2.4" />
+  <!-- GPS Signal Dot -->
+  <circle cx="47.5" cy="17.5" r="3.2" fill="#34d399" stroke="#ffffff" stroke-width="1.6" />
+</svg>

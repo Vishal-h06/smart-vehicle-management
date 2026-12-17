@@ -4,3 +4,5 @@ Thumbs.db
 .vscode/
 .idea/
 node_modules/
+data/auth-db.json
+.env
