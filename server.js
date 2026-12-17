@@ -35,11 +35,18 @@ const dotEnvVars = loadDotEnv();
 const PORT = Number(process.env.PORT || dotEnvVars.PORT) || 3000;
 const HOST = '0.0.0.0';
 let googleClientId = (process.env.GOOGLE_CLIENT_ID || dotEnvVars.GOOGLE_CLIENT_ID || '').trim();
+const DEFAULT_FIREBASE_CONFIG = {
+  apiKey: 'AIzaSyA6yEsAsV6XfZuDYYtKd92Q5eaRK23MK2Y',
+  authDomain: 'vehical-fab8d.firebaseapp.com',
+  projectId: 'vehical-fab8d',
+  appId: '1:786862729537:web:ba9f78a960b2e82b57d9c0'
+};
+
 let firebaseConfig = {
-  apiKey: (process.env.FIREBASE_API_KEY || dotEnvVars.FIREBASE_API_KEY || '').trim(),
-  authDomain: (process.env.FIREBASE_AUTH_DOMAIN || dotEnvVars.FIREBASE_AUTH_DOMAIN || '').trim(),
-  projectId: (process.env.FIREBASE_PROJECT_ID || dotEnvVars.FIREBASE_PROJECT_ID || '').trim(),
-  appId: (process.env.FIREBASE_APP_ID || dotEnvVars.FIREBASE_APP_ID || '').trim()
+  apiKey: (process.env.FIREBASE_API_KEY || dotEnvVars.FIREBASE_API_KEY || DEFAULT_FIREBASE_CONFIG.apiKey).trim(),
+  authDomain: (process.env.FIREBASE_AUTH_DOMAIN || dotEnvVars.FIREBASE_AUTH_DOMAIN || DEFAULT_FIREBASE_CONFIG.authDomain).trim(),
+  projectId: (process.env.FIREBASE_PROJECT_ID || dotEnvVars.FIREBASE_PROJECT_ID || DEFAULT_FIREBASE_CONFIG.projectId).trim(),
+  appId: (process.env.FIREBASE_APP_ID || dotEnvVars.FIREBASE_APP_ID || DEFAULT_FIREBASE_CONFIG.appId).trim()
 };
 
 function isFirebaseConfigured() {
@@ -264,14 +271,19 @@ async function verifyFirebaseIdToken(idToken, expectedProjectId) {
   if (payload.iat && Number(payload.iat) > nowSec + 300) {
     throw new Error('Firebase token issued-at timestamp is invalid.');
   }
-  if (!payload.email || payload.email_verified !== true) {
+  const signInProvider = String(payload?.firebase?.sign_in_provider || 'firebase').trim();
+  if (!payload.email) {
+    throw new Error('Firebase account is missing an email address.');
+  }
+  if (signInProvider === 'google.com' && payload.email_verified !== true) {
     throw new Error('Google account email is not verified.');
   }
 
   return {
     sub: String(payload.sub),
     email: String(payload.email).trim().toLowerCase(),
-    name: String(payload.name || payload.email.split('@')[0]).trim()
+    name: String(payload.name || payload.email.split('@')[0]).trim(),
+    signInProvider
   };
 }
 
@@ -634,7 +646,7 @@ async function handleAuthApi(req, res, pathname) {
     return;
   }
 
-  if (req.method === 'POST' && pathname === '/api/auth/firebase-google') {
+  if (req.method === 'POST' && (pathname === '/api/auth/firebase-session' || pathname === '/api/auth/firebase-google')) {
     if (!isFirebaseConfigured()) {
       sendJson(res, 503, {
         ok: false,
@@ -645,6 +657,8 @@ async function handleAuthApi(req, res, pathname) {
 
     const body = await readJsonBody(req);
     const remember = body.remember !== false;
+    const requestedName = String(body.name || '').trim();
+    const requestedRole = String(body.role || '').trim();
 
     if (!body.idToken) {
       sendJson(res, 400, { ok: false, error: 'Missing Firebase ID token.' });
@@ -659,6 +673,8 @@ async function handleAuthApi(req, res, pathname) {
       return;
     }
 
+    const providerLabel = fbIdentity.signInProvider === 'google.com' ? 'firebase-google' : 'firebase-password';
+
     const result = await withAuthDb((db, markDirty) => {
       let user = db.users.find((u) => u.email.toLowerCase() === fbIdentity.email);
       let created = false;
@@ -666,11 +682,11 @@ async function handleAuthApi(req, res, pathname) {
       if (!user) {
         user = {
           id: `usr-${crypto.randomUUID()}`,
-          name: fbIdentity.name,
-          role: 'Fleet Operations Lead',
+          name: requestedName || fbIdentity.name,
+          role: requestedRole || 'Fleet Operations Lead',
           email: fbIdentity.email,
           passwordHash: null,
-          authProvider: 'firebase-google',
+          authProvider: providerLabel,
           firebaseUid: fbIdentity.sub,
           isDemo: false,
           createdAt: new Date().toISOString()
@@ -678,7 +694,13 @@ async function handleAuthApi(req, res, pathname) {
         db.users.push(user);
         created = true;
       } else {
-        user.authProvider = user.passwordHash ? user.authProvider || 'password' : 'firebase-google';
+        if (requestedName && (!user.name || user.name === fbIdentity.email.split('@')[0])) {
+          user.name = requestedName;
+        }
+        if (requestedRole && !user.role) {
+          user.role = requestedRole;
+        }
+        user.authProvider = providerLabel;
         if (!user.firebaseUid && fbIdentity.sub) user.firebaseUid = fbIdentity.sub;
       }
 

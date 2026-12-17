@@ -38,10 +38,15 @@
     bindModalsAndForms();
     bindSettings();
     if (Auth?.init) {
-      await Auth.init();
-      await initFirebaseAndGoogleUI();
+      const initResult = await Auth.init();
+      syncAuthState();
+      if (initResult?.redirectSignedIn && initResult.session) {
+        Sound?.play('success');
+        UI.toast('Signed In with Google', `Welcome, ${initResult.session.name}!`, 'success', true);
+      }
+    } else {
+      syncAuthState();
     }
-    syncAuthState();
 
     // Re-draw charts on viewport resize
     let resizeTimer;
@@ -66,6 +71,13 @@
         role: session.role,
         email: session.email
       });
+      const hashView = window.location.hash.replace('#', '');
+      if (hashView && VIEW_META[hashView]) {
+        activeView = hashView;
+      } else if (!VIEW_META[activeView]) {
+        activeView = 'dashboard';
+      }
+      navigateTo(activeView, false);
       renderAll();
       if (activeView === 'livemap') {
         window.FleetLiveMap?.startSimulation();
@@ -76,6 +88,9 @@
       document.getElementById('notifDropdown')?.classList.remove('open');
       document.getElementById('profileDropdown')?.classList.remove('open');
       document.querySelectorAll('.modal-backdrop.open').forEach((m) => m.classList.remove('open'));
+      if (window.location.hash) {
+        history.replaceState(null, '', window.location.pathname + window.location.search);
+      }
       switchAuthMode('login');
     }
   }
@@ -151,254 +166,8 @@
     btn.style.pointerEvents = busy ? 'none' : '';
   }
 
-  function renderGoogleButtons(clientId) {
-    if (!window.google?.accounts?.id || !clientId) return;
-
-    window.google.accounts.id.initialize({
-      client_id: clientId,
-      callback: async (response) => {
-        const remember = Boolean(document.getElementById('loginRemember')?.checked);
-        const res = await Auth.loginWithGoogle({ credential: response.credential, remember });
-        if (res.ok) {
-          syncAuthState();
-          Sound?.play('success');
-          UI.toast(
-            res.created ? 'Google Account Linked' : 'Signed In with Google',
-            `Welcome, ${res.session.name}!`,
-            'success',
-            true
-          );
-        } else {
-          Sound?.play('warning');
-          showAuthAlert('loginErrorBox', res.error || 'Google Sign-In failed.', 'error');
-        }
-      }
-    });
-
-    const theme = Store.getTheme() === 'dark' ? 'filled_black' : 'outline';
-    const loginContainer = document.getElementById('gsiLoginContainer');
-    const signupContainer = document.getElementById('gsiSignupContainer');
-    const loginBtn = document.getElementById('loginGoogleBtn');
-    const signupBtn = document.getElementById('signupGoogleBtn');
-
-    if (loginContainer) {
-      loginContainer.innerHTML = '';
-      window.google.accounts.id.renderButton(loginContainer, {
-        theme,
-        size: 'large',
-        width: 380,
-        text: 'continue_with'
-      });
-      loginContainer.classList.add('active');
-      if (loginBtn) loginBtn.style.display = 'none';
-    }
-
-    if (signupContainer) {
-      signupContainer.innerHTML = '';
-      window.google.accounts.id.renderButton(signupContainer, {
-        theme,
-        size: 'large',
-        width: 380,
-        text: 'signup_with'
-      });
-      signupContainer.classList.add('active');
-      if (signupBtn) signupBtn.style.display = 'none';
-    }
-  }
-
-  let firebaseInitPromise = null;
-
-  function loadExternalScript(src, markerAttr) {
-    return new Promise((resolve, reject) => {
-      const existing = document.querySelector(`script[${markerAttr}="1"]`);
-      if (existing) {
-        if (existing.getAttribute('data-loaded') === '1') {
-          resolve();
-        } else {
-          existing.addEventListener('load', resolve, { once: true });
-          existing.addEventListener('error', reject, { once: true });
-        }
-        return;
-      }
-      const script = document.createElement('script');
-      script.src = src;
-      script.async = true;
-      script.setAttribute(markerAttr, '1');
-      script.onload = () => {
-        script.setAttribute('data-loaded', '1');
-        resolve();
-      };
-      script.onerror = () => reject(new Error(`Failed to load ${src}`));
-      document.head.appendChild(script);
-    });
-  }
-
-  async function ensureFirebaseReady() {
-    const fbState = Auth?.getFirebaseConfig ? Auth.getFirebaseConfig() : null;
-    if (!fbState?.firebaseConfigured || !fbState?.firebaseConfig) return false;
-
-    if (!firebaseInitPromise) {
-      firebaseInitPromise = (async () => {
-        await loadExternalScript(
-          'https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js',
-          'data-firebase-app'
-        );
-        await loadExternalScript(
-          'https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js',
-          'data-firebase-auth'
-        );
-        if (window.firebase && !window.firebase.apps.length) {
-          window.firebase.initializeApp(fbState.firebaseConfig);
-        }
-        return true;
-      })().catch((err) => {
-        firebaseInitPromise = null;
-        throw err;
-      });
-    }
-    return firebaseInitPromise;
-  }
-
-  async function finishFirebaseGoogleUser(fbUser, remember) {
-    const idToken = await fbUser.getIdToken();
-    const res = await Auth.loginWithFirebaseToken({ idToken, remember });
-    if (res.ok) {
-      syncAuthState();
-      Sound?.play('success');
-      UI.toast(
-        res.created ? 'Google Account Linked' : 'Signed In with Google',
-        `Welcome, ${res.session.name}!`,
-        'success',
-        true
-      );
-      return true;
-    }
-    Sound?.play('warning');
-    showAuthAlert('loginErrorBox', res.error || 'Firebase Google Sign-In failed.', 'error');
-    return false;
-  }
-
-  async function startFirebaseGoogleSignIn(triggerBtn = null) {
-    setButtonBusy(triggerBtn, true);
-    try {
-      const ready = await ensureFirebaseReady();
-      if (!ready || !window.firebase?.auth) {
-        UI.toast('Firebase Unavailable', 'Could not initialize Firebase Authentication.', 'warning');
-        return;
-      }
-      const provider = new window.firebase.auth.GoogleAuthProvider();
-      provider.setCustomParameters({ prompt: 'select_account' });
-      const remember = Boolean(document.getElementById('loginRemember')?.checked ?? true);
-
-      const result = await window.firebase.auth().signInWithPopup(provider);
-      if (result && result.user) {
-        await finishFirebaseGoogleUser(result.user, remember);
-      }
-    } catch (err) {
-      if (err && err.code === 'auth/popup-blocked' && window.firebase?.auth) {
-        const provider = new window.firebase.auth.GoogleAuthProvider();
-        provider.setCustomParameters({ prompt: 'select_account' });
-        await window.firebase.auth().signInWithRedirect(provider);
-        return;
-      }
-      if (err && err.code === 'auth/popup-closed-by-user') {
-        return;
-      }
-      Sound?.play('warning');
-      const msg = err?.message || 'Google Sign-In failed.';
-      showAuthAlert('loginErrorBox', msg, 'error');
-      showAuthAlert('signupErrorBox', msg, 'error');
-    } finally {
-      setButtonBusy(triggerBtn, false);
-    }
-  }
-
-  function parseFirebaseConfigSnippet(raw) {
-    const text = String(raw || '');
-    const pick = (key) => {
-      const m = text.match(new RegExp(`["']?${key}["']?\\s*:\\s*["']([^"']+)["']`));
-      return m ? m[1].trim() : '';
-    };
-    return {
-      apiKey: pick('apiKey'),
-      authDomain: pick('authDomain'),
-      projectId: pick('projectId'),
-      appId: pick('appId')
-    };
-  }
-
-  function updateFirebaseAuthBadge(isReady) {
-    const badge = document.getElementById('firebaseAuthBadge');
-    const text = document.getElementById('firebaseAuthBadgeText');
-    if (!badge || !text) return;
-
-    badge.classList.toggle('ready', Boolean(isReady));
-    badge.classList.toggle('setup-needed', !isReady);
-    text.textContent = isReady ? 'Firebase Google Auth Ready' : 'Connect Firebase Google Auth';
-  }
-
-  async function initFirebaseAndGoogleUI() {
-    const fbState = Auth?.getFirebaseConfig ? Auth.getFirebaseConfig() : null;
-    updateFirebaseAuthBadge(Boolean(fbState?.firebaseConfigured));
-    if (fbState?.firebaseConfigured) {
-      try {
-        await ensureFirebaseReady();
-        if (!Auth.isAuthenticated() && window.firebase?.auth) {
-          const redirectRes = await window.firebase.auth().getRedirectResult();
-          if (redirectRes && redirectRes.user) {
-            const remember = Boolean(document.getElementById('loginRemember')?.checked ?? true);
-            await finishFirebaseGoogleUser(redirectRes.user, remember);
-          }
-        }
-      } catch (err) {
-        console.warn('Firebase init warning:', err);
-      }
-      return;
-    }
-
-    initGoogleSignInUI();
-  }
-
-  function initGoogleSignInUI() {
-    if (!Auth?.getGoogleConfig) return;
-    const cfg = Auth.getGoogleConfig();
-    if (!cfg.googleOAuthConfigured || !cfg.googleClientId) return;
-
-    if (window.google?.accounts?.id) {
-      renderGoogleButtons(cfg.googleClientId);
-      return;
-    }
-
-    const existingScript = document.querySelector('script[data-google-gsi="1"]');
-    if (existingScript) return;
-
-    const script = document.createElement('script');
-    script.src = 'https://accounts.google.com/gsi/client';
-    script.async = true;
-    script.defer = true;
-    script.setAttribute('data-google-gsi', '1');
-    script.onload = () => renderGoogleButtons(cfg.googleClientId);
-    script.onerror = () => {
-      UI.toast('Google Sign-In Unavailable', 'Could not load Google Identity Services script.', 'warning');
-    };
-    document.head.appendChild(script);
-  }
-
   function bindAuthScreen() {
     if (!Auth) return;
-
-    // Toggle email/password fallback on Google-first login card
-    document.getElementById('toggleEmailLoginBtn')?.addEventListener('click', (e) => {
-      const wrap = document.getElementById('emailLoginCollapse');
-      const btn = e.currentTarget;
-      if (!wrap) return;
-      const isOpen = wrap.classList.toggle('open');
-      btn.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
-      btn.textContent = isOpen ? 'Hide email sign in' : 'Use email instead';
-      if (isOpen) {
-        document.getElementById('loginEmail')?.focus();
-      }
-    });
 
     // Mode tabs & inline switch links
     document.querySelectorAll('[data-auth-mode]').forEach((btn) => {
@@ -454,98 +223,39 @@
       updatePasswordStrengthUI(e.target.value);
     });
 
-    // Firebase Google Sign-In / Setup Modal
-    document.getElementById('firebaseAuthBadge')?.addEventListener('click', () => {
-      const fbState = Auth.getFirebaseConfig ? Auth.getFirebaseConfig() : {};
-      if (fbState.firebaseConfigured) return;
-      const errBox = document.getElementById('googleSetupErrorBox');
-      if (errBox) {
-        errBox.textContent = '';
-        errBox.classList.remove('open', 'error', 'success');
-      }
-      const originEl = document.getElementById('googleOriginCode');
-      if (originEl && window.location?.hostname) {
-        originEl.textContent = window.location.hostname;
-      }
-      Sound?.play('nav');
-      UI.openModal('googleSetupModalBackdrop');
-    });
-
+    // Firebase Google Sign-In & Sign-Up
     ['loginGoogleBtn', 'signupGoogleBtn'].forEach((id) => {
-      document.getElementById(id)?.addEventListener('click', (e) => {
-        const fbState = Auth.getFirebaseConfig ? Auth.getFirebaseConfig() : {};
-        if (fbState.firebaseConfigured) {
-          clearAuthFeedback();
-          startFirebaseGoogleSignIn(e.currentTarget);
+      document.getElementById(id)?.addEventListener('click', async (e) => {
+        const btn = e.currentTarget;
+        const alertBoxId = id === 'signupGoogleBtn' ? 'signupErrorBox' : 'loginErrorBox';
+        const remember = Boolean(document.getElementById('loginRemember')?.checked ?? true);
+
+        clearAuthFeedback();
+        setButtonBusy(btn, true);
+        const res = await Auth.loginWithGoogle({ remember });
+        setButtonBusy(btn, false);
+
+        if (res.redirected || res.cancelled) return;
+
+        if (!res.ok) {
+          Sound?.play('warning');
+          showAuthAlert(alertBoxId, res.error || 'Google Sign-In failed.', 'error');
+          UI.toast('Google Sign-In Failed', res.error || 'Unable to sign in with Google.', 'error', true);
           return;
         }
 
-        const cfg = Auth.getGoogleConfig ? Auth.getGoogleConfig() : {};
-        if (cfg.googleOAuthConfigured && window.google?.accounts?.id) {
-          window.google.accounts.id.prompt();
-          return;
-        }
-
-        const errBox = document.getElementById('googleSetupErrorBox');
-        if (errBox) {
-          errBox.textContent = '';
-          errBox.classList.remove('open', 'error', 'success');
-        }
-        const originEl = document.getElementById('googleOriginCode');
-        if (originEl && window.location?.hostname) {
-          originEl.textContent = window.location.hostname;
-        }
-        Sound?.play('nav');
-        UI.openModal('googleSetupModalBackdrop');
+        syncAuthState();
+        Sound?.play('success');
+        UI.toast(
+          res.created ? 'Google Account Created' : 'Signed In with Google',
+          `Welcome, ${res.session.name}!`,
+          'success',
+          true
+        );
       });
     });
 
-    document.getElementById('fbSnippetInput')?.addEventListener('input', (e) => {
-      const parsed = parseFirebaseConfigSnippet(e.target.value);
-      if (parsed.apiKey) document.getElementById('fbApiKey').value = parsed.apiKey;
-      if (parsed.authDomain) document.getElementById('fbAuthDomain').value = parsed.authDomain;
-      if (parsed.projectId) document.getElementById('fbProjectId').value = parsed.projectId;
-      if (parsed.appId) document.getElementById('fbAppId').value = parsed.appId;
-    });
-
-    document.getElementById('googleSetupForm')?.addEventListener('submit', async (e) => {
-      e.preventDefault();
-      const errBox = document.getElementById('googleSetupErrorBox');
-      if (errBox) {
-        errBox.textContent = '';
-        errBox.classList.remove('open', 'error', 'success');
-      }
-
-      const apiKeyEl = document.getElementById('fbApiKey');
-      const authDomainEl = document.getElementById('fbAuthDomain');
-      const projectIdEl = document.getElementById('fbProjectId');
-      const appIdEl = document.getElementById('fbAppId');
-      const submitBtn = e.target.querySelector('button[type="submit"]');
-
-      setButtonBusy(submitBtn, true);
-      const res = await Auth.saveFirebaseConfig({
-        apiKey: apiKeyEl.value,
-        authDomain: authDomainEl.value,
-        projectId: projectIdEl.value,
-        appId: appIdEl.value
-      });
-      setButtonBusy(submitBtn, false);
-
-      if (!res.ok) {
-        Sound?.play('warning');
-        showAuthAlert('googleSetupErrorBox', res.error, 'error', apiKeyEl);
-        return;
-      }
-
-      e.target.reset();
-      updateFirebaseAuthBadge(true);
-      UI.closeModal('googleSetupModalBackdrop');
-      Sound?.play('success');
-      UI.toast('Firebase Connected', 'Launching Google account chooser...', 'success', true);
-      await startFirebaseGoogleSignIn();
-    });
-
-    // Login Form Submit
+    // Login Form Submit (Firebase Email & Password)
     document.getElementById('loginForm')?.addEventListener('submit', async (e) => {
       e.preventDefault();
       clearAuthFeedback();
@@ -577,7 +287,7 @@
       UI.toast('Welcome Back', `Signed in as ${res.session.name}.`, 'success', true);
     });
 
-    // Sign Up Form Submit
+    // Sign Up Form Submit (Firebase Registration + Cloud Firestore Profile)
     document.getElementById('signupForm')?.addEventListener('submit', async (e) => {
       e.preventDefault();
       clearAuthFeedback();
@@ -587,14 +297,7 @@
       const emailEl = document.getElementById('signupEmail');
       const passEl = document.getElementById('signupPassword');
       const confirmEl = document.getElementById('signupConfirmPassword');
-      const termsEl = document.getElementById('signupTerms');
       const submitBtn = e.target.querySelector('button[type="submit"]');
-
-      if (!termsEl?.checked) {
-        Sound?.play('warning');
-        showAuthAlert('signupErrorBox', 'Please accept the FleetPulse operations & telemetry access policy.', 'error', termsEl);
-        return;
-      }
 
       setButtonBusy(submitBtn, true);
       const res = await Auth.signup({
@@ -625,43 +328,35 @@
       UI.toast('Account Created', `Welcome to FleetPulse, ${res.session.name}!`, 'success', true);
     });
 
-    // Reset Password Form Submit
+    // Forgot Password Form Submit (Firebase sendPasswordResetEmail)
     document.getElementById('resetForm')?.addEventListener('submit', async (e) => {
       e.preventDefault();
       clearAuthFeedback();
 
       const emailEl = document.getElementById('resetEmail');
-      const passEl = document.getElementById('resetNewPassword');
-      const confirmEl = document.getElementById('resetConfirmPassword');
       const submitBtn = e.target.querySelector('button[type="submit"]');
 
       setButtonBusy(submitBtn, true);
-      const res = await Auth.resetPassword({
-        email: emailEl.value,
-        newPassword: passEl.value,
-        confirmPassword: confirmEl.value
-      });
+      const res = await Auth.resetPassword({ email: emailEl.value });
       setButtonBusy(submitBtn, false);
 
       if (!res.ok) {
         Sound?.play('warning');
-        const fieldMap = {
-          email: emailEl,
-          password: passEl,
-          confirmPassword: confirmEl
-        };
-        showAuthAlert('resetErrorBox', res.error, 'error', fieldMap[res.field] || null);
+        showAuthAlert('resetErrorBox', res.error, 'error', emailEl);
         return;
       }
 
-      const updatedEmail = emailEl.value.trim();
-      e.target.reset();
-      switchAuthMode('login');
+      const targetEmail = emailEl.value.trim();
       const loginEmailEl = document.getElementById('loginEmail');
-      if (loginEmailEl) loginEmailEl.value = updatedEmail;
-      showAuthAlert('loginErrorBox', 'Password updated successfully. Sign in with your new password.', 'success');
+      if (loginEmailEl) loginEmailEl.value = targetEmail;
+
+      showAuthAlert(
+        'resetErrorBox',
+        `Password reset email sent to ${targetEmail}. Check your inbox (and spam folder) to set a new password.`,
+        'success'
+      );
       Sound?.play('success');
-      UI.toast('Password Reset', 'Your password has been updated.', 'success', true);
+      UI.toast('Reset Email Sent', `Password reset link sent to ${targetEmail}.`, 'success', true);
     });
   }
 
@@ -672,13 +367,6 @@
       message: 'End your current operator session? Your fleet data and preferences remain safely saved.',
       confirmLabel: 'Sign Out',
       onConfirm: async () => {
-        try {
-          if (window.firebase?.apps?.length && window.firebase?.auth) {
-            await window.firebase.auth().signOut();
-          }
-        } catch (err) {
-          // Ignore Firebase client sign-out error
-        }
         await Auth?.logout();
         syncAuthState();
         Sound?.play('nav');
@@ -688,6 +376,7 @@
   }
 
   function renderAll() {
+    if (!Auth?.isAuthenticated()) return;
     renderHeaderProfile();
     renderNotifications();
     renderMaintenanceBadge();
@@ -738,10 +427,17 @@
     document.getElementById('mobileMenuBtn')?.addEventListener('click', openMobileSidebar);
     document.getElementById('sidebarOverlay')?.addEventListener('click', closeMobileSidebar);
 
-    const hashView = window.location.hash.replace('#', '');
-    if (hashView && VIEW_META[hashView]) {
-      navigateTo(hashView, false);
-    }
+    window.addEventListener('hashchange', () => {
+      if (!Auth?.isAuthenticated()) {
+        history.replaceState(null, '', window.location.pathname + window.location.search);
+        syncAuthState();
+        return;
+      }
+      const nextHash = window.location.hash.replace('#', '');
+      if (nextHash && VIEW_META[nextHash] && nextHash !== activeView) {
+        navigateTo(nextHash, false);
+      }
+    });
   }
 
   function restoreSidebarState() {
@@ -763,6 +459,7 @@
   }
 
   function navigateTo(view, updateHash = true) {
+    if (!Auth?.isAuthenticated()) return;
     if (!VIEW_META[view]) return;
     activeView = view;
 

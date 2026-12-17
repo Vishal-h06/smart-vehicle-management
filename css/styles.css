@@ -2433,13 +2433,22 @@ html[data-auth="authenticated"] .auth-screen {
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 36px 20px;
+  padding: 40px 20px;
+  overflow: hidden;
   background:
-    radial-gradient(circle at 12% 18%, rgba(66, 133, 244, 0.12) 0%, transparent 42%),
-    radial-gradient(circle at 88% 15%, rgba(52, 168, 83, 0.1) 0%, transparent 38%),
-    radial-gradient(circle at 85% 86%, rgba(251, 188, 5, 0.1) 0%, transparent 40%),
-    radial-gradient(circle at 15% 84%, rgba(234, 67, 53, 0.08) 0%, transparent 38%),
-    var(--bg-body);
+    radial-gradient(circle at 12% 14%, rgba(37, 99, 235, 0.2) 0%, transparent 44%),
+    radial-gradient(circle at 88% 18%, rgba(14, 165, 233, 0.18) 0%, transparent 42%),
+    radial-gradient(circle at 82% 88%, rgba(16, 185, 129, 0.14) 0%, transparent 44%),
+    radial-gradient(circle at 16% 85%, rgba(99, 102, 241, 0.15) 0%, transparent 42%),
+    linear-gradient(135deg, var(--bg-body) 0%, var(--bg-surface-muted) 100%);
+}
+
+html[data-theme="dark"] .auth-screen {
+  background:
+    radial-gradient(circle at 14% 16%, rgba(59, 130, 246, 0.24) 0%, transparent 44%),
+    radial-gradient(circle at 86% 20%, rgba(14, 165, 233, 0.2) 0%, transparent 42%),
+    radial-gradient(circle at 80% 88%, rgba(16, 185, 129, 0.14) 0%, transparent 44%),
+    linear-gradient(135deg, #060b16 0%, #0f172a 100%);
 }
 
 .auth-theme-toggle {
@@ -2452,17 +2461,18 @@ html[data-auth="authenticated"] .auth-screen {
 
 .auth-google-shell {
   width: 100%;
-  max-width: 448px;
+  max-width: 460px;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 14px;
+  gap: 16px;
+  animation: pageFadeIn 280ms ease;
 }
 
 .auth-brand-logo {
-  width: 48px;
-  height: 48px;
-  border-radius: 14px;
+  width: 52px;
+  height: 52px;
+  border-radius: 15px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -2470,12 +2480,17 @@ html[data-auth="authenticated"] .auth-screen {
 
 .auth-card {
   width: 100%;
-  max-width: 448px;
+  max-width: 460px;
   background: var(--bg-surface);
   border: 1px solid var(--border-color);
-  border-radius: var(--radius-xl);
-  padding: 30px 28px 26px;
-  box-shadow: var(--shadow-lg);
+  border-radius: 22px;
+  padding: 32px 30px 28px;
+  box-shadow: 0 24px 60px rgba(15, 23, 42, 0.12);
+  transition: transform var(--transition-base), box-shadow var(--transition-base);
+}
+
+html[data-theme="dark"] .auth-card {
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.48);
 }
 
 .google-login-brand {
@@ -2484,37 +2499,19 @@ html[data-auth="authenticated"] .auth-screen {
   align-items: center;
   text-align: center;
   gap: 10px;
-  margin-bottom: 20px;
+  margin-bottom: 22px;
 }
 
 .google-login-logos {
   display: inline-flex;
   align-items: center;
-  gap: 10px;
+  justify-content: center;
 }
 
 .google-card-logo {
-  width: 42px;
-  height: 42px;
-  border-radius: 12px;
-}
-
-.brand-lockup-x {
-  font-size: 0.95rem;
-  font-weight: 700;
-  color: var(--text-muted);
-}
-
-.google-mark-pill {
-  width: 42px;
-  height: 42px;
-  border-radius: 12px;
-  background: var(--bg-surface-muted);
-  border: 1px solid var(--border-color);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  box-shadow: var(--shadow-xs);
+  width: 50px;
+  height: 50px;
+  border-radius: 14px;
 }
 
 .google-brand-text {
@@ -2525,54 +2522,16 @@ html[data-auth="authenticated"] .auth-screen {
 }
 
 .google-brand-title {
-  font-size: 1.15rem;
+  font-size: 1.24rem;
   font-weight: 800;
-  letter-spacing: -0.02em;
+  letter-spacing: -0.025em;
   color: var(--text-primary);
 }
 
 .google-brand-sub {
-  font-size: 0.78rem;
+  font-size: 0.8rem;
   color: var(--text-muted);
   font-weight: 500;
-}
-
-.firebase-status-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  padding: 4px 11px;
-  border-radius: var(--radius-full);
-  background: var(--bg-surface-muted);
-  border: 1px solid var(--border-color);
-  font-size: 0.73rem;
-  font-weight: 600;
-  color: var(--text-secondary);
-  transition: all var(--transition-fast);
-}
-
-.firebase-status-pill.ready {
-  background: var(--success-bg);
-  border-color: rgba(16, 185, 129, 0.3);
-  color: var(--success-text);
-  cursor: default;
-}
-
-.firebase-status-pill.setup-needed:hover {
-  border-color: var(--primary);
-  color: var(--primary);
-}
-
-.firebase-status-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--warning);
-}
-
-.firebase-status-pill.ready .firebase-status-dot {
-  background: var(--success);
-  box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.22);
 }
 
 .google-card-header {
@@ -2580,20 +2539,9 @@ html[data-auth="authenticated"] .auth-screen {
 }
 
 .auth-google-footer {
-  font-size: 0.75rem;
+  font-size: 0.76rem;
   color: var(--text-muted);
   text-align: center;
-}
-
-.email-login-collapse {
-  display: none;
-  flex-direction: column;
-  gap: 14px;
-  animation: pageFadeIn 180ms ease;
-}
-
-.email-login-collapse.open {
-  display: flex;
 }
 
 .auth-tabs {

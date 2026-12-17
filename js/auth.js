@@ -1,138 +1,31 @@
 /* ==========================================================================
    FleetPulse Authentication & Session Manager
-   (Server API primary with automatic localStorage fallback for static/file://)
+   Powered by Firebase Authentication, Cloud Firestore & Server Session Sync
    ========================================================================== */
 
 (function (global) {
   'use strict';
 
-  const USERS_KEY = 'fleetpulse_users_v1';
   const SESSION_KEY = 'fleetpulse_session_v1';
-  const PASSWORD_SALT = 'fleetpulse_auth_salt_2026';
 
-  let authMode = 'unknown'; // 'server' | 'local'
+  // Existing connected Firebase project configuration (used if server config endpoint is unavailable)
+  const CONNECTED_FIREBASE_CONFIG = {
+    apiKey: 'AIzaSyA6yEsAsV6XfZuDYYtKd92Q5eaRK23MK2Y',
+    authDomain: 'vehical-fab8d.firebaseapp.com',
+    projectId: 'vehical-fab8d',
+    appId: '1:786862729537:web:ba9f78a960b2e82b57d9c0'
+  };
+
+  let authMode = 'unknown'; // 'server' | 'firebase'
   let memorySession = null;
-  let googleConfig = { googleOAuthConfigured: false, googleClientId: null };
-  let firebaseConfigState = { firebaseConfigured: false, firebaseConfig: null };
-
-  /* ========================================================================
-     Local Fallback Helpers (only used if server API is unavailable)
-     ======================================================================== */
-  function sha256Hex(ascii) {
-    const rightRotate = (value, amount) => (value >>> amount) | (value << (32 - amount));
-    const maxWord = Math.pow(2, 32);
-    const words = [];
-    const asciiBitLength = ascii.length * 8;
-
-    const hash = sha256Hex.h || [];
-    const k = sha256Hex.k || [];
-    let primeCounter = k.length;
-
-    const isComposite = {};
-    for (let candidate = 2; primeCounter < 64; candidate++) {
-      if (!isComposite[candidate]) {
-        for (let i = 0; i < 313; i += candidate) {
-          isComposite[i] = candidate;
-        }
-        hash[primeCounter] = (Math.pow(candidate, 0.5) * maxWord) | 0;
-        k[primeCounter++] = (Math.pow(candidate, 1 / 3) * maxWord) | 0;
-      }
-    }
-    sha256Hex.h = hash;
-    sha256Hex.k = k;
-
-    const h = hash.slice(0, 8);
-    ascii += '\x80';
-    while ((ascii.length % 64) - 56) ascii += '\x00';
-    for (let i = 0; i < ascii.length; i++) {
-      const j = ascii.charCodeAt(i);
-      if (j >> 8) return '';
-      words[i >> 2] |= j << (((3 - i) % 4) * 8);
-    }
-    words[words.length] = (asciiBitLength / maxWord) | 0;
-    words[words.length] = asciiBitLength;
-
-    for (let j = 0; j < words.length; ) {
-      const w = words.slice(j, (j += 16));
-      const oldHash = h.slice(0);
-      for (let i = 0; i < 64; i++) {
-        const w15 = w[i - 15];
-        const w2 = w[i - 2];
-        const a = h[0];
-        const e = h[4];
-        const temp1 =
-          h[7] +
-          (rightRotate(e, 6) ^ rightRotate(e, 11) ^ rightRotate(e, 25)) +
-          ((e & h[5]) ^ (~e & h[6])) +
-          k[i] +
-          (w[i] =
-            i < 16
-              ? w[i]
-              : (w[i - 16] +
-                  (rightRotate(w15, 7) ^ rightRotate(w15, 18) ^ (w15 >>> 3)) +
-                  w[i - 7] +
-                  (rightRotate(w2, 17) ^ rightRotate(w2, 19) ^ (w2 >>> 10))) |
-                0);
-        const temp2 =
-          (rightRotate(a, 2) ^ rightRotate(a, 13) ^ rightRotate(a, 22)) +
-          ((a & h[1]) ^ (a & h[2]) ^ (h[1] & h[2]));
-
-        h.unshift((temp1 + temp2) | 0);
-        h[4] = (h[4] + temp1) | 0;
-        h.pop();
-      }
-      for (let i = 0; i < 8; i++) {
-        h[i] = (h[i] + oldHash[i]) | 0;
-      }
-    }
-
-    let result = '';
-    for (let i = 0; i < 8; i++) {
-      for (let j = 3; j >= 0; j--) {
-        const b = (h[i] >> (j * 8)) & 255;
-        result += (b < 16 ? '0' : '') + b.toString(16);
-      }
-    }
-    return result;
-  }
-
-  function hashPasswordLocal(password) {
-    const normalized = unescape(encodeURIComponent(`${PASSWORD_SALT}:${String(password)}`));
-    return sha256Hex(normalized);
-  }
-
-  function uid() {
-    return `usr-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
-  }
+  let firebaseConfigState = {
+    firebaseConfigured: true,
+    firebaseConfig: { ...CONNECTED_FIREBASE_CONFIG }
+  };
+  let firebaseReadyPromise = null;
 
   function isValidEmail(email) {
     return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(String(email || '').trim());
-  }
-
-  function loadLocalUsers() {
-    try {
-      const raw = localStorage.getItem(USERS_KEY);
-      if (!raw) {
-        saveLocalUsers([]);
-        return [];
-      }
-      const parsed = JSON.parse(raw);
-      if (!Array.isArray(parsed)) {
-        saveLocalUsers([]);
-        return [];
-      }
-      return parsed;
-    } catch (e) {
-      return [];
-    }
-  }
-
-  function saveLocalUsers(users) {
-    try {
-      localStorage.setItem(USERS_KEY, JSON.stringify(users));
-    } catch (e) {
-      console.error('Failed to persist user accounts', e);
-    }
   }
 
   function readStorageSession() {
@@ -142,18 +35,18 @@
       const sessRaw = sessionStorage.getItem(SESSION_KEY);
       if (sessRaw) return JSON.parse(sessRaw);
       return null;
-    } catch (e) {
+    } catch {
       return null;
     }
   }
 
   function writeStorageSession(user, remember = true) {
     const session = {
-      userId: user.id,
+      userId: user.id || user.uid,
       name: user.name,
-      role: user.role,
+      role: user.role || 'Fleet Operations Lead',
       email: user.email,
-      isDemo: Boolean(user.isDemo),
+      authProvider: user.authProvider || 'firebase',
       remember: Boolean(remember),
       loginAt: new Date().toISOString()
     };
@@ -162,7 +55,7 @@
       sessionStorage.removeItem(SESSION_KEY);
       const target = remember ? localStorage : sessionStorage;
       target.setItem(SESSION_KEY, JSON.stringify(session));
-    } catch (e) {
+    } catch {
       // Ignore storage errors
     }
     return session;
@@ -172,7 +65,7 @@
     try {
       localStorage.removeItem(SESSION_KEY);
       sessionStorage.removeItem(SESSION_KEY);
-    } catch (e) {
+    } catch {
       // Ignore storage errors
     }
   }
@@ -187,9 +80,6 @@
     return memorySession;
   }
 
-  /* ========================================================================
-     Server API Transport
-     ======================================================================== */
   function canUseFetchApi() {
     return (
       typeof global.fetch === 'function' &&
@@ -216,13 +106,279 @@
     return { status: res.status, ok: res.ok, data };
   }
 
+  /* ========================================================================
+     Firebase SDK Loader & Cloud Firestore Helpers
+     ======================================================================== */
+  function loadExternalScript(src, markerAttr) {
+    return new Promise((resolve, reject) => {
+      const existing = document.querySelector(`script[${markerAttr}="1"]`);
+      if (existing) {
+        if (existing.getAttribute('data-loaded') === '1') {
+          resolve();
+        } else {
+          existing.addEventListener('load', resolve, { once: true });
+          existing.addEventListener('error', () => reject(new Error(`Failed to load ${src}`)), { once: true });
+        }
+        return;
+      }
+      const script = document.createElement('script');
+      script.src = src;
+      script.async = true;
+      script.setAttribute(markerAttr, '1');
+      script.onload = () => {
+        script.setAttribute('data-loaded', '1');
+        resolve();
+      };
+      script.onerror = () => reject(new Error(`Failed to load ${src}`));
+      document.head.appendChild(script);
+    });
+  }
+
+  async function ensureFirebaseReady() {
+    const cfg = firebaseConfigState?.firebaseConfig || CONNECTED_FIREBASE_CONFIG;
+    if (!cfg || !cfg.apiKey || !cfg.authDomain || !cfg.projectId) {
+      throw new Error('Firebase configuration is missing.');
+    }
+
+    if (!firebaseReadyPromise) {
+      firebaseReadyPromise = (async () => {
+        await loadExternalScript(
+          'https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js',
+          'data-firebase-app'
+        );
+        await loadExternalScript(
+          'https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js',
+          'data-firebase-auth'
+        );
+        await loadExternalScript(
+          'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore-compat.js',
+          'data-firebase-firestore'
+        );
+
+        if (!global.firebase) {
+          throw new Error('Firebase SDK failed to initialize.');
+        }
+        if (!global.firebase.apps.length) {
+          global.firebase.initializeApp(cfg);
+        }
+        return true;
+      })().catch((err) => {
+        firebaseReadyPromise = null;
+        throw err;
+      });
+    }
+
+    return firebaseReadyPromise;
+  }
+
+  function waitForFirebaseAuthUser(timeoutMs = 1800) {
+    if (!global.firebase?.auth) return Promise.resolve(null);
+    const auth = global.firebase.auth();
+    if (auth.currentUser) return Promise.resolve(auth.currentUser);
+
+    return new Promise((resolve) => {
+      let settled = false;
+      const timer = setTimeout(() => {
+        if (!settled) {
+          settled = true;
+          unsub();
+          resolve(auth.currentUser || null);
+        }
+      }, timeoutMs);
+
+      const unsub = auth.onAuthStateChanged((user) => {
+        if (!settled) {
+          settled = true;
+          clearTimeout(timer);
+          unsub();
+          resolve(user || null);
+        }
+      });
+    });
+  }
+
+  async function setFirebasePersistence(remember = true) {
+    if (!global.firebase?.auth?.Auth?.Persistence) return;
+    const mode = remember
+      ? global.firebase.auth.Auth.Persistence.LOCAL
+      : global.firebase.auth.Auth.Persistence.SESSION;
+    try {
+      await global.firebase.auth().setPersistence(mode);
+    } catch (err) {
+      console.warn('Could not set Firebase persistence:', err);
+    }
+  }
+
+  async function readUserFromFirestore(uid) {
+    if (!uid || !global.firebase?.firestore) return null;
+    try {
+      const snap = await global.firebase.firestore().collection('users').doc(uid).get();
+      return snap.exists ? snap.data() : null;
+    } catch (err) {
+      console.warn('Firestore profile read skipped:', err?.message || err);
+      return null;
+    }
+  }
+
+  async function saveUserToFirestore(fbUser, { name = '', role = '', provider = 'password' } = {}) {
+    if (!fbUser?.uid || !global.firebase?.firestore) return null;
+
+    const cleanEmail = String(fbUser.email || '').trim().toLowerCase();
+    const fallbackName = cleanEmail ? cleanEmail.split('@')[0] : 'Fleet Operator';
+    const resolvedName = String(name || fbUser.displayName || fallbackName).trim();
+    const resolvedRole = String(role || 'Fleet Operations Lead').trim();
+
+    try {
+      const db = global.firebase.firestore();
+      const docRef = db.collection('users').doc(fbUser.uid);
+      const existing = await docRef.get().catch(() => null);
+      const existingData = existing && existing.exists ? existing.data() : null;
+
+      const nowIso = new Date().toISOString();
+      const payload = {
+        uid: fbUser.uid,
+        name: existingData?.name || resolvedName,
+        role: existingData?.role || resolvedRole,
+        email: cleanEmail,
+        authProvider: provider,
+        updatedAt: global.firebase.firestore.FieldValue.serverTimestamp(),
+        lastLoginAt: nowIso
+      };
+
+      if (!existingData) {
+        payload.createdAt = global.firebase.firestore.FieldValue.serverTimestamp();
+        payload.createdAtIso = nowIso;
+      }
+
+      await docRef.set(payload, { merge: true });
+      return {
+        name: payload.name,
+        role: payload.role,
+        email: payload.email,
+        createdAt: existingData?.createdAtIso || nowIso
+      };
+    } catch (err) {
+      console.warn('Firestore profile save skipped:', err?.message || err);
+      return null;
+    }
+  }
+
+  function mapFirebaseAuthError(err, context = 'login') {
+    const code = String(err?.code || '');
+    switch (code) {
+      case 'auth/invalid-email':
+        return { field: 'email', error: 'Please enter a valid email address.' };
+      case 'auth/missing-email':
+        return { field: 'email', error: 'Please enter your email address.' };
+      case 'auth/user-not-found':
+        return { field: 'email', error: 'No account found with this email address.' };
+      case 'auth/wrong-password':
+        return { field: 'password', error: 'Incorrect password. Please try again.' };
+      case 'auth/invalid-credential':
+      case 'auth/invalid-login-credentials':
+        return {
+          field: 'password',
+          error: 'Invalid email or password. Check your credentials or use Google Sign-In.'
+        };
+      case 'auth/email-already-in-use':
+        return {
+          field: 'email',
+          error: 'An account with this email already exists. Please sign in instead.'
+        };
+      case 'auth/weak-password':
+        return {
+          field: 'password',
+          error: 'Password is too weak. Use at least 6 characters.'
+        };
+      case 'auth/too-many-requests':
+        return {
+          field: 'email',
+          error: 'Too many attempts. Please wait a moment and try again.'
+        };
+      case 'auth/user-disabled':
+        return {
+          field: 'email',
+          error: 'This account has been disabled. Contact your administrator.'
+        };
+      case 'auth/operation-not-allowed':
+        return {
+          field: 'email',
+          error:
+            context === 'google'
+              ? 'Google Sign-In is not enabled in Firebase Authentication Console.'
+              : 'Email/Password Sign-In is not enabled in Firebase Authentication Console.'
+        };
+      case 'auth/unauthorized-domain':
+        return {
+          field: 'email',
+          error: `Domain "${global.location?.hostname || 'current host'}" is not in Firebase Authorized Domains.`
+        };
+      case 'auth/network-request-failed':
+        return {
+          field: 'email',
+          error: 'Network error while connecting to Firebase. Check your internet connection.'
+        };
+      default:
+        return {
+          field: 'email',
+          error: err?.message || 'Authentication failed. Please try again.'
+        };
+    }
+  }
+
+  async function syncFirebaseUserWithApp(fbUser, { remember = true, name = '', role = '', provider = 'firebase' } = {}) {
+    if (!fbUser) {
+      return { ok: false, field: 'email', error: 'No authenticated Firebase user.' };
+    }
+
+    const fsProfile = await saveUserToFirestore(fbUser, { name, role, provider });
+    const resolvedName = String(
+      fsProfile?.name || name || fbUser.displayName || (fbUser.email ? fbUser.email.split('@')[0] : 'Fleet Operator')
+    ).trim();
+    const resolvedRole = String(fsProfile?.role || role || 'Fleet Operations Lead').trim();
+
+    if (authMode === 'server' || canUseFetchApi()) {
+      try {
+        const idToken = await fbUser.getIdToken();
+        const res = await apiRequest('/api/auth/firebase-session', {
+          method: 'POST',
+          body: JSON.stringify({
+            idToken,
+            remember,
+            name: resolvedName,
+            role: resolvedRole
+          })
+        });
+        if (res.ok && res.data?.ok && res.data.user) {
+          authMode = 'server';
+          const session = setMemorySession(res.data.user, res.data.remember !== false);
+          return { ok: true, session, created: Boolean(res.data.created) };
+        }
+        if (res.status === 401 || res.status === 400) {
+          return { ok: false, field: 'email', error: res.data?.error || 'Session verification failed.' };
+        }
+      } catch {
+        // Static hosting or offline server: keep verified Firebase client session
+        authMode = 'firebase';
+      }
+    }
+
+    const session = setMemorySession(
+      {
+        id: fbUser.uid,
+        name: resolvedName,
+        role: resolvedRole,
+        email: String(fbUser.email || '').trim().toLowerCase(),
+        authProvider: provider
+      },
+      remember
+    );
+    return { ok: true, session, created: false };
+  }
+
   const Auth = {
     getMode() {
       return authMode;
-    },
-
-    getGoogleConfig() {
-      return googleConfig;
     },
 
     getFirebaseConfig() {
@@ -230,6 +386,8 @@
     },
 
     async init() {
+      let serverAuthenticated = false;
+
       if (canUseFetchApi()) {
         try {
           const [sessRes, cfgRes] = await Promise.all([
@@ -237,37 +395,84 @@
             apiRequest('/api/auth/config', { method: 'GET' }).catch(() => null)
           ]);
           authMode = 'server';
-          if (cfgRes && cfgRes.data) {
-            googleConfig = {
-              googleOAuthConfigured: Boolean(cfgRes.data.googleOAuthConfigured),
-              googleClientId: cfgRes.data.googleClientId || null
-            };
+
+          if (cfgRes?.data?.firebaseConfig?.apiKey) {
             firebaseConfigState = {
               firebaseConfigured: Boolean(cfgRes.data.firebaseConfigured),
-              firebaseConfig: cfgRes.data.firebaseConfig || null
+              firebaseConfig: cfgRes.data.firebaseConfig
             };
           }
-          if (sessRes.data && sessRes.data.authenticated && sessRes.data.user) {
+
+          if (sessRes?.data?.authenticated && sessRes.data.user) {
             setMemorySession(sessRes.data.user, sessRes.data.remember !== false);
-          } else {
-            setMemorySession(null);
+            serverAuthenticated = true;
           }
-          return this.getSession();
-        } catch (err) {
-          // Static server or offline; fall back to localStorage auth
-          authMode = 'local';
+        } catch {
+          authMode = 'firebase';
         }
       } else {
-        authMode = 'local';
+        authMode = 'firebase';
       }
 
-      memorySession = readStorageSession();
-      return this.getSession();
+      try {
+        await ensureFirebaseReady();
+
+        // Complete any pending Google redirect sign-in
+        const redirectRes = await global.firebase.auth().getRedirectResult().catch(() => null);
+        if (redirectRes && redirectRes.user) {
+          const syncRes = await syncFirebaseUserWithApp(redirectRes.user, {
+            remember: true,
+            provider: 'firebase-google'
+          });
+          if (syncRes.ok) {
+            return { session: syncRes.session, redirectSignedIn: true };
+          }
+        }
+
+        // Maintain Firebase session if active (e.g. after server restart or static deploy)
+        const fbUser = await waitForFirebaseAuthUser();
+        if (fbUser && !serverAuthenticated) {
+          const stored = readStorageSession();
+          const remember = stored ? stored.remember !== false : true;
+          const syncRes = await syncFirebaseUserWithApp(fbUser, {
+            remember,
+            provider: fbUser.providerData?.[0]?.providerId === 'google.com' ? 'firebase-google' : 'firebase-password'
+          });
+          if (syncRes.ok) {
+            return { session: syncRes.session, redirectSignedIn: false };
+          }
+        } else if (fbUser && serverAuthenticated) {
+          // Refresh profile fields from Firestore if available
+          const fsDoc = await readUserFromFirestore(fbUser.uid);
+          if (fsDoc && memorySession) {
+            memorySession = setMemorySession(
+              {
+                id: memorySession.userId,
+                name: fsDoc.name || memorySession.name,
+                role: fsDoc.role || memorySession.role,
+                email: memorySession.email,
+                authProvider: memorySession.authProvider
+              },
+              memorySession.remember
+            );
+          }
+        } else if (!fbUser && !serverAuthenticated) {
+          setMemorySession(null);
+        }
+      } catch (err) {
+        console.warn('Firebase init warning:', err?.message || err);
+        if (!serverAuthenticated) {
+          setMemorySession(null);
+        }
+      }
+
+      return { session: this.getSession(), redirectSignedIn: false };
     },
 
     getSession() {
       if (memorySession && memorySession.userId) return memorySession;
-      if (authMode !== 'server') {
+      const fbUser = global.firebase?.auth?.().currentUser;
+      if (fbUser) {
         const stored = readStorageSession();
         if (stored && stored.userId) {
           memorySession = stored;
@@ -305,7 +510,7 @@
       const rawPassword = String(password || '');
 
       if (!cleanEmail) {
-        return { ok: false, field: 'email', error: 'Please enter your work email address.' };
+        return { ok: false, field: 'email', error: 'Please enter your email address.' };
       }
       if (!isValidEmail(cleanEmail)) {
         return { ok: false, field: 'email', error: 'Please enter a valid email address.' };
@@ -314,276 +519,113 @@
         return { ok: false, field: 'password', error: 'Please enter your password.' };
       }
 
-      if (authMode === 'server') {
-        try {
-          const res = await apiRequest('/api/auth/login', {
-            method: 'POST',
-            body: JSON.stringify({ email: cleanEmail, password: rawPassword, remember })
-          });
-          if (!res.ok || !res.data.ok) {
-            return {
-              ok: false,
-              field: res.data.field || 'email',
-              error: res.data.error || 'Unable to sign in.'
-            };
-          }
-          const session = setMemorySession(res.data.user, res.data.remember !== false);
-          return { ok: true, session };
-        } catch (err) {
-          return { ok: false, field: 'email', error: 'Server connection error. Please try again.' };
-        }
-      }
-
-      // Local fallback
-      const users = loadLocalUsers();
-      const user = users.find((u) => u.email.toLowerCase() === cleanEmail);
-      if (!user) {
-        return {
-          ok: false,
-          field: 'email',
-          error: 'No FleetPulse account found for this email. Create an account to get started.'
-        };
-      }
-      if (!user.passwordHash) {
-        return {
-          ok: false,
-          field: 'password',
-          error: 'This account uses Google Sign-In. Click "Continue with Google" or reset your password.'
-        };
-      }
-      if (user.passwordHash !== hashPasswordLocal(rawPassword)) {
-        return { ok: false, field: 'password', error: 'Incorrect password. Please try again.' };
-      }
-      const session = setMemorySession(user, remember);
-      return { ok: true, session };
-    },
-
-    async loginWithGoogle({ credential = null, remember = true }) {
-      if (authMode !== 'server') {
-        return {
-          ok: false,
-          field: 'email',
-          error: 'Real Google Sign-In requires running the FleetPulse Node server (npm start).'
-        };
-      }
-      if (!credential) {
-        return { ok: false, field: 'email', error: 'Missing Google ID token credential.' };
-      }
       try {
-        const res = await apiRequest('/api/auth/google', {
-          method: 'POST',
-          body: JSON.stringify({ credential, remember })
+        await ensureFirebaseReady();
+        await setFirebasePersistence(remember);
+        const cred = await global.firebase.auth().signInWithEmailAndPassword(cleanEmail, rawPassword);
+        return await syncFirebaseUserWithApp(cred.user, {
+          remember,
+          provider: 'firebase-password'
         });
-        if (!res.ok || !res.data.ok) {
-          return {
-            ok: false,
-            field: res.data.field || 'email',
-            error: res.data.error || 'Google Sign-In failed.'
-          };
-        }
-        const session = setMemorySession(res.data.user, res.data.remember !== false);
-        return { ok: true, session, created: Boolean(res.data.created) };
       } catch (err) {
-        return { ok: false, field: 'email', error: 'Server connection error during Google Sign-In.' };
-      }
-    },
-
-    async saveGoogleClientId(clientId) {
-      if (authMode !== 'server') {
-        return { ok: false, error: 'Start the FleetPulse Node server (npm start) to configure Google OAuth.' };
-      }
-      try {
-        const res = await apiRequest('/api/auth/google-config', {
-          method: 'POST',
-          body: JSON.stringify({ clientId: String(clientId || '').trim() })
-        });
-        if (!res.ok || !res.data.ok) {
-          return { ok: false, error: res.data.error || 'Failed to save Google Client ID.' };
-        }
-        googleConfig = {
-          googleOAuthConfigured: true,
-          googleClientId: res.data.googleClientId
-        };
-        return { ok: true, googleConfig };
-      } catch (err) {
-        return { ok: false, error: 'Server connection error while saving Google Client ID.' };
-      }
-    },
-
-    async loginWithFirebaseToken({ idToken = null, remember = true }) {
-      if (authMode !== 'server') {
-        return {
-          ok: false,
-          field: 'email',
-          error: 'Firebase Google Sign-In requires running the FleetPulse Node server (npm start).'
-        };
-      }
-      if (!idToken) {
-        return { ok: false, field: 'email', error: 'Missing Firebase ID token.' };
-      }
-      try {
-        const res = await apiRequest('/api/auth/firebase-google', {
-          method: 'POST',
-          body: JSON.stringify({ idToken, remember })
-        });
-        if (!res.ok || !res.data.ok) {
-          return {
-            ok: false,
-            field: res.data.field || 'email',
-            error: res.data.error || 'Firebase Google Sign-In failed.'
-          };
-        }
-        const session = setMemorySession(res.data.user, res.data.remember !== false);
-        return { ok: true, session, created: Boolean(res.data.created) };
-      } catch (err) {
-        return { ok: false, field: 'email', error: 'Server connection error during Firebase Sign-In.' };
-      }
-    },
-
-    async saveFirebaseConfig({ apiKey, authDomain, projectId, appId = '' }) {
-      if (authMode !== 'server') {
-        return { ok: false, error: 'Start the FleetPulse Node server (npm start) to configure Firebase.' };
-      }
-      try {
-        const res = await apiRequest('/api/auth/firebase-config', {
-          method: 'POST',
-          body: JSON.stringify({
-            apiKey: String(apiKey || '').trim(),
-            authDomain: String(authDomain || '').trim(),
-            projectId: String(projectId || '').trim(),
-            appId: String(appId || '').trim()
-          })
-        });
-        if (!res.ok || !res.data.ok) {
-          return { ok: false, error: res.data.error || 'Failed to save Firebase config.' };
-        }
-        firebaseConfigState = {
-          firebaseConfigured: true,
-          firebaseConfig: res.data.firebaseConfig
-        };
-        return { ok: true, firebaseConfigState };
-      } catch (err) {
-        return { ok: false, error: 'Server connection error while saving Firebase config.' };
+        const mapped = mapFirebaseAuthError(err, 'login');
+        return { ok: false, field: mapped.field, error: mapped.error };
       }
     },
 
     async signup({ name, role, email, password, confirmPassword }) {
       const cleanName = String(name || '').trim();
-      const cleanRole = String(role || '').trim() || 'Fleet Manager';
+      const cleanRole = String(role || '').trim() || 'Fleet Operations Lead';
       const cleanEmail = String(email || '').trim().toLowerCase();
       const rawPassword = String(password || '');
       const rawConfirm = String(confirmPassword || '');
 
+      if (!cleanName) {
+        return { ok: false, field: 'name', error: 'Please enter your full name.' };
+      }
       if (cleanName.length < 2) {
         return { ok: false, field: 'name', error: 'Full name must be at least 2 characters.' };
       }
+      if (!cleanEmail) {
+        return { ok: false, field: 'email', error: 'Please enter your email address.' };
+      }
       if (!isValidEmail(cleanEmail)) {
-        return { ok: false, field: 'email', error: 'Please enter a valid work email address.' };
+        return { ok: false, field: 'email', error: 'Please enter a valid email address.' };
+      }
+      if (!rawPassword) {
+        return { ok: false, field: 'password', error: 'Please enter a password.' };
       }
       if (rawPassword.length < 6) {
         return { ok: false, field: 'password', error: 'Password must be at least 6 characters long.' };
       }
+      if (!rawConfirm) {
+        return { ok: false, field: 'confirmPassword', error: 'Please confirm your password.' };
+      }
       if (rawPassword !== rawConfirm) {
         return { ok: false, field: 'confirmPassword', error: 'Passwords do not match.' };
       }
 
-      if (authMode === 'server') {
-        try {
-          const res = await apiRequest('/api/auth/signup', {
-            method: 'POST',
-            body: JSON.stringify({
-              name: cleanName,
-              role: cleanRole,
-              email: cleanEmail,
-              password: rawPassword,
-              confirmPassword: rawConfirm
-            })
-          });
-          if (!res.ok || !res.data.ok) {
-            return {
-              ok: false,
-              field: res.data.field || 'email',
-              error: res.data.error || 'Unable to create account.'
-            };
-          }
-          const session = setMemorySession(res.data.user, true);
-          return { ok: true, session };
-        } catch (err) {
-          return { ok: false, field: 'email', error: 'Server connection error. Please try again.' };
-        }
+      try {
+        await ensureFirebaseReady();
+        await setFirebasePersistence(true);
+        const cred = await global.firebase.auth().createUserWithEmailAndPassword(cleanEmail, rawPassword);
+        await cred.user.updateProfile({ displayName: cleanName }).catch(() => {});
+        return await syncFirebaseUserWithApp(cred.user, {
+          remember: true,
+          name: cleanName,
+          role: cleanRole,
+          provider: 'firebase-password'
+        });
+      } catch (err) {
+        const mapped = mapFirebaseAuthError(err, 'signup');
+        return { ok: false, field: mapped.field, error: mapped.error };
       }
-
-      // Local fallback
-      const users = loadLocalUsers();
-      if (users.some((u) => u.email.toLowerCase() === cleanEmail)) {
-        return {
-          ok: false,
-          field: 'email',
-          error: 'An account with this email already exists. Try signing in instead.'
-        };
-      }
-      const newUser = {
-        id: uid(),
-        name: cleanName,
-        role: cleanRole,
-        email: cleanEmail,
-        passwordHash: hashPasswordLocal(rawPassword),
-        isDemo: false,
-        createdAt: new Date().toISOString()
-      };
-      users.push(newUser);
-      saveLocalUsers(users);
-      const session = setMemorySession(newUser, true);
-      return { ok: true, session };
     },
 
-    async resetPassword({ email, newPassword, confirmPassword }) {
-      const cleanEmail = String(email || '').trim().toLowerCase();
-      const rawPassword = String(newPassword || '');
-      const rawConfirm = String(confirmPassword || '');
+    async loginWithGoogle({ remember = true } = {}) {
+      try {
+        await ensureFirebaseReady();
+        await setFirebasePersistence(remember);
+        const provider = new global.firebase.auth.GoogleAuthProvider();
+        provider.setCustomParameters({ prompt: 'select_account' });
 
-      if (!isValidEmail(cleanEmail)) {
-        return { ok: false, field: 'email', error: 'Enter the registered email address.' };
-      }
-      if (rawPassword.length < 6) {
-        return { ok: false, field: 'password', error: 'New password must be at least 6 characters.' };
-      }
-      if (rawPassword !== rawConfirm) {
-        return { ok: false, field: 'confirmPassword', error: 'Passwords do not match.' };
-      }
-
-      if (authMode === 'server') {
-        try {
-          const res = await apiRequest('/api/auth/reset-password', {
-            method: 'POST',
-            body: JSON.stringify({
-              email: cleanEmail,
-              newPassword: rawPassword,
-              confirmPassword: rawConfirm
-            })
-          });
-          if (!res.ok || !res.data.ok) {
-            return {
-              ok: false,
-              field: res.data.field || 'email',
-              error: res.data.error || 'Unable to reset password.'
-            };
-          }
-          return { ok: true };
-        } catch (err) {
-          return { ok: false, field: 'email', error: 'Server connection error. Please try again.' };
+        const cred = await global.firebase.auth().signInWithPopup(provider);
+        return await syncFirebaseUserWithApp(cred.user, {
+          remember,
+          provider: 'firebase-google'
+        });
+      } catch (err) {
+        if (err && err.code === 'auth/popup-blocked' && global.firebase?.auth) {
+          const provider = new global.firebase.auth.GoogleAuthProvider();
+          provider.setCustomParameters({ prompt: 'select_account' });
+          await global.firebase.auth().signInWithRedirect(provider);
+          return { ok: false, redirected: true };
         }
+        if (err && err.code === 'auth/popup-closed-by-user') {
+          return { ok: false, cancelled: true };
+        }
+        const mapped = mapFirebaseAuthError(err, 'google');
+        return { ok: false, field: mapped.field, error: mapped.error };
+      }
+    },
+
+    async resetPassword({ email }) {
+      const cleanEmail = String(email || '').trim().toLowerCase();
+      if (!cleanEmail) {
+        return { ok: false, field: 'email', error: 'Please enter your registered email address.' };
+      }
+      if (!isValidEmail(cleanEmail)) {
+        return { ok: false, field: 'email', error: 'Please enter a valid email address.' };
       }
 
-      // Local fallback
-      const users = loadLocalUsers();
-      const idx = users.findIndex((u) => u.email.toLowerCase() === cleanEmail);
-      if (idx === -1) {
-        return { ok: false, field: 'email', error: 'No account found with that email address.' };
+      try {
+        await ensureFirebaseReady();
+        await global.firebase.auth().sendPasswordResetEmail(cleanEmail);
+        return { ok: true };
+      } catch (err) {
+        const mapped = mapFirebaseAuthError(err, 'reset');
+        return { ok: false, field: mapped.field, error: mapped.error };
       }
-      users[idx].passwordHash = hashPasswordLocal(rawPassword);
-      saveLocalUsers(users);
-      return { ok: true };
     },
 
     async updateCurrentUserProfile({ name, role, email }) {
@@ -598,6 +640,32 @@
         return { ok: false, error: 'Please provide valid name, role, and email.' };
       }
 
+      try {
+        const fbUser = global.firebase?.auth?.().currentUser;
+        if (fbUser) {
+          if (fbUser.displayName !== cleanName) {
+            await fbUser.updateProfile({ displayName: cleanName }).catch(() => {});
+          }
+          if (global.firebase?.firestore) {
+            await global.firebase
+              .firestore()
+              .collection('users')
+              .doc(fbUser.uid)
+              .set(
+                {
+                  name: cleanName,
+                  role: cleanRole,
+                  updatedAt: global.firebase.firestore.FieldValue.serverTimestamp()
+                },
+                { merge: true }
+              )
+              .catch(() => {});
+          }
+        }
+      } catch {
+        // Ignore optional profile sync failure
+      }
+
       if (authMode === 'server') {
         try {
           const res = await apiRequest('/api/auth/profile', {
@@ -609,36 +677,36 @@
           }
           setMemorySession(res.data.user, session.remember);
           return { ok: true, user: res.data.user };
-        } catch (err) {
+        } catch {
           return { ok: false, error: 'Server connection error. Please try again.' };
         }
       }
 
-      // Local fallback
-      const users = loadLocalUsers();
-      const conflict = users.some((u) => u.id !== session.userId && u.email.toLowerCase() === cleanEmail);
-      if (conflict) {
-        return { ok: false, error: 'Another account already uses this email address.' };
-      }
-      const idx = users.findIndex((u) => u.id === session.userId);
-      if (idx !== -1) {
-        users[idx] = { ...users[idx], name: cleanName, role: cleanRole, email: cleanEmail };
-        saveLocalUsers(users);
-        setMemorySession(users[idx], session.remember);
-      } else {
-        setMemorySession(
-          { id: session.userId, name: cleanName, role: cleanRole, email: cleanEmail, isDemo: session.isDemo },
-          session.remember
-        );
-      }
+      setMemorySession(
+        {
+          id: session.userId,
+          name: cleanName,
+          role: cleanRole,
+          email: cleanEmail,
+          authProvider: session.authProvider
+        },
+        session.remember
+      );
       return { ok: true };
     },
 
     async logout() {
-      if (authMode === 'server') {
+      try {
+        if (global.firebase?.apps?.length && global.firebase?.auth) {
+          await global.firebase.auth().signOut();
+        }
+      } catch {
+        // Ignore Firebase signOut error
+      }
+      if (authMode === 'server' || canUseFetchApi()) {
         try {
           await apiRequest('/api/auth/logout', { method: 'POST', body: '{}' });
-        } catch (err) {
+        } catch {
           // Clear client state even if request fails
         }
       }
