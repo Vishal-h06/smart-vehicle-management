@@ -51,15 +51,6 @@ const REMEMBER_TTL_MS = 1000 * 60 * 60 * 24 * 14; // 14 days
 const EPHEMERAL_TTL_MS = 1000 * 60 * 60 * 12; // 12 hours
 const MAX_JSON_BODY_BYTES = 64 * 1024;
 
-const DEMO_USER = {
-  id: 'usr-demo-1',
-  name: 'Rohan Deshmukh',
-  role: 'Fleet Operations Lead',
-  email: 'rohan.deshmukh@fleetpulse.in',
-  isDemo: true
-};
-const DEMO_PASS = 'Fleet@2026';
-
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
@@ -327,13 +318,7 @@ function withAuthDb(mutator) {
 
     if (!db || !Array.isArray(db.users) || !Array.isArray(db.sessions)) {
       db = {
-        users: [
-          {
-            ...DEMO_USER,
-            passwordHash: hashPassword(DEMO_PASS),
-            createdAt: new Date().toISOString()
-          }
-        ],
+        users: [],
         sessions: []
       };
       await fs.writeFile(AUTH_DB_PATH, JSON.stringify(db, null, 2), 'utf8');

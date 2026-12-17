@@ -10,9 +10,6 @@
   const SESSION_KEY = 'fleetpulse_session_v1';
   const PASSWORD_SALT = 'fleetpulse_auth_salt_2026';
 
-  const DEMO_EMAIL = 'rohan.deshmukh@fleetpulse.in';
-  const DEMO_PASS = 'Fleet@2026';
-
   let authMode = 'unknown'; // 'server' | 'local'
   let memorySession = null;
   let googleConfig = { googleOAuthConfigured: false, googleClientId: null };
@@ -112,37 +109,21 @@
     return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(String(email || '').trim());
   }
 
-  function createDefaultUsers() {
-    return [
-      {
-        id: 'usr-demo-1',
-        name: 'Rohan Deshmukh',
-        role: 'Fleet Operations Lead',
-        email: DEMO_EMAIL,
-        passwordHash: hashPasswordLocal(DEMO_PASS),
-        isDemo: true,
-        createdAt: new Date().toISOString()
-      }
-    ];
-  }
-
   function loadLocalUsers() {
     try {
       const raw = localStorage.getItem(USERS_KEY);
       if (!raw) {
-        const seeded = createDefaultUsers();
-        saveLocalUsers(seeded);
-        return seeded;
+        saveLocalUsers([]);
+        return [];
       }
       const parsed = JSON.parse(raw);
-      if (!Array.isArray(parsed) || parsed.length === 0) {
-        const seeded = createDefaultUsers();
-        saveLocalUsers(seeded);
-        return seeded;
+      if (!Array.isArray(parsed)) {
+        saveLocalUsers([]);
+        return [];
       }
       return parsed;
     } catch (e) {
-      return createDefaultUsers();
+      return [];
     }
   }
 
@@ -246,13 +227,6 @@
 
     getFirebaseConfig() {
       return firebaseConfigState;
-    },
-
-    getDemoCredentials() {
-      return {
-        email: DEMO_EMAIL,
-        password: DEMO_PASS
-      };
     },
 
     async init() {

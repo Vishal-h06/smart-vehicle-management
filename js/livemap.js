@@ -168,7 +168,7 @@
   let mapEngine = '3d';
   try {
     const savedEngine = localStorage.getItem('fleetpulse_map_engine');
-    if (savedEngine === '3d' || savedEngine === 'street' || savedEngine === 'corridor') {
+    if (savedEngine === '3d' || savedEngine === 'corridor') {
       mapEngine = savedEngine;
     }
   } catch (e) {}
@@ -181,19 +181,6 @@
     hubs: true,
     routes: true
   };
-
-  // Street Map Engine State (Leaflet)
-  let smapType = 'roadmap';
-  let lmap = null;
-  let lmapTileLayer = null;
-  let lmapMarkers = new Map();
-  let lmapPolylines = [];
-  let lmapLoadPromise = null;
-  let lmapLoadFailed = false;
-  let lmapFittedOnce = false;
-  let lmapTileStyleKey = '';
-  let lmapTileFallback = false;
-  let lmapUserMarker = null;
 
   // 3D Map Engine State (MapLibre GL JS + 3D Buildings + Live Location)
   let map3d = null;
@@ -368,27 +355,6 @@
       });
     });
 
-    document.getElementById('smapTypeRoadBtn')?.addEventListener('click', () => {
-      smapType = 'roadmap';
-      updateStreetMapToolbar();
-      if (lmap) updateLeafletTiles();
-    });
-
-    document.getElementById('smapTypeSatBtn')?.addEventListener('click', () => {
-      smapType = 'hybrid';
-      updateStreetMapToolbar();
-      if (lmap) updateLeafletTiles();
-    });
-
-    document.getElementById('smapFitAllBtn')?.addEventListener('click', () => {
-      const filtered = Store.getState().vehicles.filter((v) => statusFilter === 'all' || v.status === statusFilter);
-      if (lmap) fitLeafletToVehicles(filtered);
-    });
-
-    document.getElementById('smapLocateMeBtn')?.addEventListener('click', () => {
-      locateUserOnMap('street');
-    });
-
     document.getElementById('map3dTiltBtn')?.addEventListener('click', () => {
       map3dPitchOn = !map3dPitchOn;
       update3dToolbar();
@@ -474,137 +440,10 @@
     });
   }
 
-  function updateStreetMapToolbar() {
-    document.getElementById('smapTypeRoadBtn')?.classList.toggle('active', smapType === 'roadmap');
-    document.getElementById('smapTypeSatBtn')?.classList.toggle('active', smapType === 'hybrid');
-  }
-
   function mapStatusHex(status) {
     if (status === 'Active') return '#10b981';
     if (status === 'Maintenance') return '#ef4444';
     return '#64748b';
-  }
-
-  function loadLeafletApi() {
-    if (window.L) return Promise.resolve(window.L);
-    if (lmapLoadPromise) return lmapLoadPromise;
-
-    lmapLoadPromise = new Promise((resolve, reject) => {
-      const existingCss = document.querySelector('link[href*="leaflet.css"]');
-      if (!existingCss) {
-        const link = document.createElement('link');
-        link.rel = 'stylesheet';
-        link.href = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.css';
-        document.head.appendChild(link);
-      }
-
-      const script = document.createElement('script');
-      script.src = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.js';
-      script.async = true;
-      script.onload = () => {
-        if (window.L) resolve(window.L);
-        else reject(new Error('Leaflet failed to initialize'));
-      };
-      script.onerror = () => {
-        lmapLoadPromise = null;
-        reject(new Error('Failed to load Leaflet library'));
-      };
-      document.head.appendChild(script);
-    });
-
-    return lmapLoadPromise;
-  }
-
-  function getLeafletTileConfig() {
-    const isDark = document.documentElement.getAttribute('data-theme') === 'dark';
-    if (smapType === 'hybrid') {
-      return {
-        key: 'sat',
-        url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
-        attribution: 'Tiles &copy; Esri'
-      };
-    }
-    if (lmapTileFallback) {
-      return {
-        key: 'osm',
-        url: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-        attribution: '&copy; OpenStreetMap contributors'
-      };
-    }
-    if (isDark) {
-      return {
-        key: 'dark',
-        url: 'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png',
-        attribution: '&copy; OpenStreetMap &copy; CARTO'
-      };
-    }
-    return {
-      key: 'light',
-      url: 'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png',
-      attribution: '&copy; OpenStreetMap &copy; CARTO'
-    };
-  }
-
-  function updateLeafletTiles() {
-    if (!lmap || !window.L) return;
-    const cfg = getLeafletTileConfig();
-    if (lmapTileStyleKey === cfg.key && lmapTileLayer) return;
-    if (lmapTileLayer) lmap.removeLayer(lmapTileLayer);
-    let tileErrors = 0;
-    lmapTileLayer = window.L.tileLayer(cfg.url, {
-      maxZoom: 19,
-      attribution: cfg.attribution
-    });
-    lmapTileLayer.on('tileerror', () => {
-      tileErrors += 1;
-      if (!lmapTileFallback && cfg.key !== 'osm' && tileErrors >= 3) {
-        lmapTileFallback = true;
-        lmapTileStyleKey = '';
-        updateLeafletTiles();
-      }
-    });
-    lmapTileLayer.addTo(lmap);
-    lmapTileStyleKey = cfg.key;
-  }
-
-  function fitLeafletToVehicles(vehicles) {
-    if (!lmap || !window.L || !vehicles.length) return;
-    const coords = vehicles.map((v) => {
-      const geo = getVehicleGeoState(v);
-      return [geo.lat, geo.lng];
-    });
-    if (coords.length === 1) {
-      lmap.setView(coords[0], 11);
-      return;
-    }
-    lmap.fitBounds(window.L.latLngBounds(coords), { padding: [48, 48], maxZoom: 12 });
-  }
-
-  function buildFleetMarkerIcon(L, v, geo, isSel) {
-    const color = mapStatusHex(v.status);
-    const speed = v.telemetry?.speed ?? 0;
-    const isActive = v.status === 'Active';
-    const labelText = isActive ? `${UI.escapeHtml(v.registration)} • ${speed} km/h` : UI.escapeHtml(v.registration);
-
-    return L.divIcon({
-      className: 'fleet-lmap-marker-wrap',
-      iconSize: [28, 28],
-      iconAnchor: [14, 14],
-      popupAnchor: [0, -14],
-      html: `
-        <div class="fleet-lmap-pin ${isSel ? 'selected' : ''} ${isActive ? 'active' : ''}" style="--pin-color:${color};">
-          ${isActive ? '<span class="fleet-lmap-pulse"></span>' : ''}
-          <span class="fleet-lmap-dot">
-            ${
-              isActive
-                ? `<svg width="11" height="11" viewBox="0 0 24 24" fill="#ffffff" style="transform:rotate(${Math.round(geo.heading)}deg)"><polygon points="12,2 20,21 12,17 4,21"/></svg>`
-                : ''
-            }
-          </span>
-          <span class="fleet-lmap-label">${labelText}</span>
-        </div>
-      `
-    });
   }
 
   function buildVehiclePopupHtml(v, drv) {
@@ -623,107 +462,6 @@
         </div>
       </div>
     `;
-  }
-
-  async function renderLeafletView(vehicles) {
-    const leafletEl = document.getElementById('leafletMapCanvas');
-    if (!leafletEl) return;
-
-    // Defer Leaflet initialization until the Live Fleet Map view is actually visible
-    if (leafletEl.clientWidth === 0 || leafletEl.clientHeight === 0) {
-      return;
-    }
-
-    try {
-      const L = await loadLeafletApi();
-      if (leafletEl.clientWidth === 0 || leafletEl.clientHeight === 0) return;
-
-      if (!lmap) {
-        lmap = L.map(leafletEl, {
-          center: [21.1458, 79.0882],
-          zoom: 5,
-          zoomControl: true
-        });
-      }
-      updateLeafletTiles();
-      updateStreetMapToolbar();
-      lmap.invalidateSize();
-
-      lmapPolylines.forEach((pl) => lmap.removeLayer(pl));
-      lmapPolylines = [];
-
-      const { drivers } = Store.getState();
-      const visibleIds = new Set(vehicles.map((v) => v.id));
-
-      for (const [id, marker] of lmapMarkers.entries()) {
-        if (!visibleIds.has(id)) {
-          lmap.removeLayer(marker);
-          lmapMarkers.delete(id);
-        }
-      }
-
-      vehicles.forEach((v) => {
-        const geo = getVehicleGeoState(v);
-        const isSel = v.id === selectedVehicleId;
-        const drv = drivers.find((d) => d.id === v.assignedDriverId);
-
-        if (v.status === 'Active' && geo.coords.length > 1) {
-          lmapPolylines.push(
-            L.polyline(geo.completed, {
-              color: isSel ? '#2563eb' : '#10b981',
-              weight: isSel ? 4.5 : 2.8,
-              opacity: isSel ? 0.95 : 0.65
-            }).addTo(lmap)
-          );
-          lmapPolylines.push(
-            L.polyline(geo.remaining, {
-              color: isSel ? '#0ea5e9' : '#10b981',
-              weight: isSel ? 3.5 : 2.2,
-              opacity: isSel ? 0.9 : 0.5,
-              dashArray: '7 7'
-            }).addTo(lmap)
-          );
-        }
-
-        const icon = buildFleetMarkerIcon(L, v, geo, isSel);
-        const popupHtml = buildVehiclePopupHtml(v, drv);
-        let marker = lmapMarkers.get(v.id);
-
-        if (!marker) {
-          marker = L.marker([geo.lat, geo.lng], {
-            icon,
-            zIndexOffset: isSel ? 1000 : 10
-          }).addTo(lmap);
-          marker.bindPopup(popupHtml, { maxWidth: 260 });
-          marker.on('click', () => {
-            selectedVehicleId = v.id;
-            Sound?.play('ping');
-            render();
-          });
-          lmapMarkers.set(v.id, marker);
-        } else {
-          marker.setLatLng([geo.lat, geo.lng]);
-          marker.setIcon(icon);
-          marker.setZIndexOffset(isSel ? 1000 : 10);
-          marker.setPopupContent(popupHtml);
-        }
-      });
-
-      if (!lmapFittedOnce && vehicles.length) {
-        lmapFittedOnce = true;
-        fitLeafletToVehicles(vehicles);
-      }
-      if (userLocation) {
-        renderUserLocationOnLeaflet();
-      }
-      setTimeout(() => lmap?.invalidateSize(), 120);
-    } catch (err) {
-      lmapLoadFailed = true;
-      UI.toast('Street Map Fallback', 'Could not load Street Map tiles; switched to Corridor Map.', 'warning');
-      mapEngine = 'corridor';
-      syncMapEngineUI();
-      renderMapSvg(vehicles);
-    }
   }
 
   /* ========================================================================
@@ -934,36 +672,6 @@
     return el;
   }
 
-  function renderUserLocationOnLeaflet() {
-    if (!lmap || !window.L || !userLocation) return;
-    const icon = window.L.divIcon({
-      className: 'fleet-lmap-marker-wrap',
-      iconSize: [24, 24],
-      iconAnchor: [12, 12],
-      html: `
-        <div class="fleet-user-pin">
-          <span class="fleet-user-pulse"></span>
-          <span class="fleet-user-dot"></span>
-          <span class="fleet-user-label">You</span>
-        </div>
-      `
-    });
-    const popupHtml = `
-      <div class="fleet-map-popup">
-        <div class="fleet-map-popup-head"><strong>Your Current Location</strong><span>GPS</span></div>
-        <div class="fleet-map-popup-loc">${UI.escapeHtml(formatLatLng(userLocation.lat, userLocation.lng))}</div>
-        <div class="fleet-map-popup-meta"><span>Accuracy</span><span>±${userLocation.accuracy} m</span></div>
-      </div>
-    `;
-    if (!lmapUserMarker) {
-      lmapUserMarker = window.L.marker([userLocation.lat, userLocation.lng], { icon, zIndexOffset: 2000 }).addTo(lmap);
-      lmapUserMarker.bindPopup(popupHtml);
-    } else {
-      lmapUserMarker.setLatLng([userLocation.lat, userLocation.lng]);
-      lmapUserMarker.setPopupContent(popupHtml);
-    }
-  }
-
   function renderUserLocationOn3d() {
     if (!map3d || !window.maplibregl || !userLocation) return;
     const popupHtml = `
@@ -1016,10 +724,6 @@
           });
           map3dUserMarker?.togglePopup();
           updateMap3dLocationPill('Your Current Location', userLocation.lat, userLocation.lng, `±${userLocation.accuracy}m GPS`);
-        } else if (lmap) {
-          renderUserLocationOnLeaflet();
-          lmap.flyTo([userLocation.lat, userLocation.lng], 14, { duration: 0.9 });
-          lmapUserMarker?.openPopup();
         }
 
         Sound?.play('success');
@@ -1187,10 +891,10 @@
       }
     } catch (err) {
       map3dLoadFailed = true;
-      UI.toast('3D Map Fallback', 'Could not load 3D vector map; switching to Street Map.', 'warning');
-      mapEngine = 'street';
+      UI.toast('3D Map Fallback', 'Could not load 3D vector map; switching to Corridor Map.', 'warning');
+      mapEngine = 'corridor';
       syncMapEngineUI();
-      renderLeafletView(vehicles);
+      renderMapSvg(vehicles);
     }
   }
 
@@ -1212,15 +916,6 @@
         if (entry && !entry.popup.isOpen()) {
           entry.marker.togglePopup();
         }
-      }
-      return;
-    }
-    if (mapEngine === 'street') {
-      const geo = getVehicleGeoState(v);
-      if (lmap && !lmapLoadFailed) {
-        lmap.flyTo([geo.lat, geo.lng], Math.max(lmap.getZoom() || 5, 9), { duration: 0.65 });
-        const marker = lmapMarkers.get(v.id);
-        if (marker) marker.openPopup();
       }
       return;
     }
@@ -1648,9 +1343,6 @@
   }
 
   function syncTheme() {
-    if (lmap) {
-      updateLeafletTiles();
-    }
     if (map3d) {
       const styleSpec = get3dStyleSpec();
       if (map3dStyleKey !== styleSpec.key) {
@@ -1674,11 +1366,7 @@
       render3dMapView(filtered);
     } else {
       if (map3dOrbitOn) stop3dOrbit();
-      if (mapEngine === 'street') {
-        renderLeafletView(filtered);
-      } else {
-        renderMapSvg(filtered);
-      }
+      renderMapSvg(filtered);
     }
   }
 

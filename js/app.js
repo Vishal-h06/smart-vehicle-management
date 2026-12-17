@@ -327,8 +327,19 @@
     };
   }
 
+  function updateFirebaseAuthBadge(isReady) {
+    const badge = document.getElementById('firebaseAuthBadge');
+    const text = document.getElementById('firebaseAuthBadgeText');
+    if (!badge || !text) return;
+
+    badge.classList.toggle('ready', Boolean(isReady));
+    badge.classList.toggle('setup-needed', !isReady);
+    text.textContent = isReady ? 'Firebase Google Auth Ready' : 'Connect Firebase Google Auth';
+  }
+
   async function initFirebaseAndGoogleUI() {
     const fbState = Auth?.getFirebaseConfig ? Auth.getFirebaseConfig() : null;
+    updateFirebaseAuthBadge(Boolean(fbState?.firebaseConfigured));
     if (fbState?.firebaseConfigured) {
       try {
         await ensureFirebaseReady();
@@ -375,6 +386,19 @@
 
   function bindAuthScreen() {
     if (!Auth) return;
+
+    // Toggle email/password fallback on Google-first login card
+    document.getElementById('toggleEmailLoginBtn')?.addEventListener('click', (e) => {
+      const wrap = document.getElementById('emailLoginCollapse');
+      const btn = e.currentTarget;
+      if (!wrap) return;
+      const isOpen = wrap.classList.toggle('open');
+      btn.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
+      btn.textContent = isOpen ? 'Hide email sign in' : 'Use email instead';
+      if (isOpen) {
+        document.getElementById('loginEmail')?.focus();
+      }
+    });
 
     // Mode tabs & inline switch links
     document.querySelectorAll('[data-auth-mode]').forEach((btn) => {
@@ -430,28 +454,23 @@
       updatePasswordStrengthUI(e.target.value);
     });
 
-    // Quick Demo Login
-    document.getElementById('demoLoginBtn')?.addEventListener('click', async (e) => {
-      const btn = e.currentTarget;
-      const creds = Auth.getDemoCredentials();
-      document.getElementById('loginEmail').value = creds.email;
-      document.getElementById('loginPassword').value = creds.password;
-      document.getElementById('loginRemember').checked = true;
-      clearAuthFeedback();
-      setButtonBusy(btn, true);
-      const res = await Auth.login({ email: creds.email, password: creds.password, remember: true });
-      setButtonBusy(btn, false);
-      if (res.ok) {
-        syncAuthState();
-        Sound?.play('success');
-        UI.toast('Demo Session Active', `Signed in as ${res.session.name}.`, 'success', true);
-      } else {
-        Sound?.play('warning');
-        showAuthAlert('loginErrorBox', res.error || 'Demo sign in failed.', 'error');
+    // Firebase Google Sign-In / Setup Modal
+    document.getElementById('firebaseAuthBadge')?.addEventListener('click', () => {
+      const fbState = Auth.getFirebaseConfig ? Auth.getFirebaseConfig() : {};
+      if (fbState.firebaseConfigured) return;
+      const errBox = document.getElementById('googleSetupErrorBox');
+      if (errBox) {
+        errBox.textContent = '';
+        errBox.classList.remove('open', 'error', 'success');
       }
+      const originEl = document.getElementById('googleOriginCode');
+      if (originEl && window.location?.hostname) {
+        originEl.textContent = window.location.hostname;
+      }
+      Sound?.play('nav');
+      UI.openModal('googleSetupModalBackdrop');
     });
 
-    // Firebase Google Sign-In / Setup Modal
     ['loginGoogleBtn', 'signupGoogleBtn'].forEach((id) => {
       document.getElementById(id)?.addEventListener('click', (e) => {
         const fbState = Auth.getFirebaseConfig ? Auth.getFirebaseConfig() : {};
@@ -519,6 +538,7 @@
       }
 
       e.target.reset();
+      updateFirebaseAuthBadge(true);
       UI.closeModal('googleSetupModalBackdrop');
       Sound?.play('success');
       UI.toast('Firebase Connected', 'Launching Google account chooser...', 'success', true);
